@@ -422,4 +422,104 @@ class AppVaultLogicTest {
 
         assertNull(AppVaultLogic.computePickerNavSearchSpec(density = 0f, actionBarHeightPx = 177, actionBarPaddingTopPx = 31))
     }
+
+    @Test
+    fun computePickerSearchBarSpec_alignsVerticallyWithNavSearchAndActionBar() {
+        val bar = AppVaultLogic.computePickerSearchBarSpec(
+            density = 2.699f,
+            actionBarHeightPx = 191,
+            actionBarPaddingTopPx = 32,
+        )
+        assertNotNull(bar)
+        assertEquals(97, bar!!.heightPx)
+        assertEquals(63, bar.topMarginPx)
+        assertEquals(31, bar.bottomMarginPx)
+        assertEquals(191, bar.topMarginPx + bar.heightPx + bar.bottomMarginPx)
+        assertEquals(49, bar.horizontalMarginPx)
+        assertEquals(49, bar.iconSizePx)
+        assertEquals(32, bar.iconMarginStartPx)
+        assertEquals(16, bar.iconMarginEndPx)
+        assertEquals(16, bar.clearMarginHorizontalPx)
+        assertEquals(97, bar.cancelSizePx)
+        assertEquals(22, bar.cancelMarginStartPx)
+        assertEquals(14f, bar.textSizeSp, 0.001f)
+
+        val fallback = AppVaultLogic.computePickerSearchBarSpec(
+            density = 2.5f,
+            actionBarHeightPx = 0,
+            actionBarPaddingTopPx = 0,
+        )
+        assertNotNull(fallback)
+        assertEquals(25, fallback!!.bottomMarginPx)
+
+        assertNull(AppVaultLogic.computePickerSearchBarSpec(0f, 191, 32))
+    }
+
+    @Test
+    fun computePickerSearchListSpec_computesSymmetricCompactValues() {
+        val spec = AppVaultLogic.computePickerSearchListSpec(2.699f)
+        assertNotNull(spec)
+        assertEquals(34, spec!!.itemMarginHorizontalPx)
+        assertEquals(49, spec.innerMarginHorizontalPx)
+        assertEquals(157, spec.rowHeightPx)
+        assertEquals(92, spec.iconSizePx)
+        assertEquals(43, spec.filterIconMarginStartPx)
+        assertEquals(32, spec.filterIconMarginEndPx)
+        assertEquals(32, spec.filterIconMarginVerticalPx)
+        assertEquals(32, spec.itemIconMarginStartPx)
+        assertEquals(27, spec.itemIconMarginEndPx)
+        assertEquals(11, spec.arrowMarginStartPx)
+        assertEquals(32, spec.arrowPaddingEndPx)
+        assertEquals(15f, spec.itemTitleTextSizeSp, 0.001f)
+        assertEquals(119, spec.headerMinHeightPx)
+        assertEquals(22, spec.headerPaddingVerticalPx)
+        assertEquals(14f, spec.headerTitleTextSizeSp, 0.001f)
+        assertEquals(49, spec.dividerMarginHorizontalPx)
+
+        assertNull(AppVaultLogic.computePickerSearchListSpec(0f))
+    }
+
+    @Test
+    fun computePadFilterLayoutWidthPx_widensAcrossColumnsAndClampsSafely() {
+        // Landscape: 2 * 664 + 60 = 1388px, fits inside 1786px parent
+        assertEquals(
+            1388,
+            AppVaultLogic.computePadFilterLayoutWidthPx(
+                w42Px = 664,
+                colGapPx = 60,
+                parentWidthPx = 1786,
+                density = 2.699f,
+                isLandscape = true,
+                isReplace = false,
+            ),
+        )
+        // Landscape clamped by narrower parent (1200 - round(32 * 2.5) = 1120)
+        assertEquals(
+            1120,
+            AppVaultLogic.computePadFilterLayoutWidthPx(
+                w42Px = 664,
+                colGapPx = 60,
+                parentWidthPx = 1200,
+                density = 2.5f,
+                isLandscape = true,
+                isReplace = false,
+            ),
+        )
+        // Portrait widens from 246dp (664px) to 360dp (972px)
+        assertEquals(
+            972,
+            AppVaultLogic.computePadFilterLayoutWidthPx(
+                w42Px = 664,
+                colGapPx = 60,
+                parentWidthPx = 1500,
+                density = 2.699f,
+                isLandscape = false,
+                isReplace = false,
+            ),
+        )
+        // Replace mode & invalid inputs return null
+        assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(664, 60, 1786, 2.699f, true, true))
+        assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(0, 60, 1786, 2.699f, true, false))
+        assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(664, 60, 1786, 0f, true, false))
+    }
 }

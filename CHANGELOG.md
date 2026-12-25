@@ -4,18 +4,22 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
 
 - Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Firefly`；APK `versionCode` 保持单调递增（当前为 `10037`），以便直接覆盖更新。
+- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Firefly`；APK `versionCode` 保持单调递增（当前为 `10038`），以便直接覆盖更新。
 
 ---
 
 ## [1.3.1-Firefly] - 2026-12-25
 
-> Based on upstream `1.3.0` (`versionCode = 10037`).  
-> 基于上游 `1.3.0` 版本（`versionCode = 10037`）。
+> Based on upstream `1.3.0` (`versionCode = 10038`).  
+> 基于上游 `1.3.0` 版本（`versionCode = 10038`）。
 
 ### 中文
 
 #### 修复 (Fixed)
+- **搜索界面排版对齐与右侧筛选栏截断修复**：
+  - 对齐 `SearchLayout` 顶部搜索栏与左侧导航栏搜索框（高度 `36dp`、图标 `18dp`、取消按钮 `36dp`、字号 `14sp`、对称水平边距 `18dp`），并按标题栏高度垂直居中，消除偏高与过大问题；
+  - 统一左侧搜索结果（`SearchFilterCard`、`SearchHeaderCard`、`LargeScreenAppOrSuitSearchDelegate`、`MoreCard`、`SearchDividerCard`）及搜索中心（`PickerSearchCenterAdapter` 标题、热词列表、分割线）的对称水平边距、行高（`58dp`）、图标尺寸（`34dp`）与标题字号（`15sp` / `14sp`），缓解套装名称过早截断；
+  - 修复 `FilterLayout.b()` 在平板 `sw761dp` 上将宽度写死为单列 `246dp` 导致「全部尺寸 / 付费 + 免费 / 全部类型」被挤压截断的问题：横屏扩展至双列宽度并居中显示，竖屏扩展至 `360dp`（受父容器夹紧）。
 - **右侧顶部四按钮恢复与「功能分类」正常打开**：
   - 回退 `10036` 中导致「系统工具」「趣味装扮」缺失及「功能分类」跳转到 `category_page_fold` 卡住加载的 `home_page_fold` / `terminal = "fold"` 改写，恢复 `os4_home_page` + `terminal = "phone"`；
   - 移除 `10035` 中误伤合并缓冲区的 `2x1` 阻止合并 Hook（该 Hook 会导致未配对卡片在 `DefaultDisplayTransformer` 中被丢弃）；
@@ -32,6 +36,10 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 ### English
 
 #### Fixed
+- **Search UI Alignment & Right-Pane Filter Bar Truncation Fix**:
+  - Aligned `SearchLayout` top search bar with the left nav search bar (`36dp` height, `18dp` icons, `36dp` cancel button, `14sp` text, symmetric `18dp` horizontal margins) and vertically centered it with the right-pane action bar title;
+  - Normalized asymmetric horizontal margins, row height (`58dp`), icon size (`34dp`), and title sizes (`15sp` / `14sp`) across Search Result (`SearchFilterCard`, `SearchHeaderCard`, `LargeScreenAppOrSuitSearchDelegate`, `MoreCard`, `SearchDividerCard`) and Search Center (`PickerSearchCenterAdapter` headers, hot-word flexboxes, dividers) to match the aligned navigation pane and reduce early suit-name truncation;
+  - Fixed `FilterLayout.b()` clamping width to a single column (`246dp` on `sw761dp`), which crushed "All Sizes / Paid + Free / All Types" pills: expanded to full 2-column width centered in landscape and `360dp` (clamped by parent) in portrait.
 - **Restored Top 4 Buttons & Fixed Category Filter Loading**:
   - Reverted the `10036` `home_page_fold` / `terminal = "fold"` rewrite that dropped "System Tools" / "Fun" and sent "Categories" to `category_page_fold` (causing infinite loading due to `pageId` mismatch); restored `os4_home_page` + `terminal = "phone"`;
   - Removed the `2x1` merge-blocking hook that caused `DefaultDisplayTransformer` to drop unpaired buffered cards;

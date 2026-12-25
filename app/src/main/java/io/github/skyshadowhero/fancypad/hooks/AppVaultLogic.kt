@@ -47,6 +47,39 @@ internal object AppVaultLogic {
         val textSizeSp: Float,
     )
 
+    data class PickerSearchBarSpec(
+        val heightPx: Int,
+        val topMarginPx: Int,
+        val bottomMarginPx: Int,
+        val horizontalMarginPx: Int,
+        val iconSizePx: Int,
+        val iconMarginStartPx: Int,
+        val iconMarginEndPx: Int,
+        val clearMarginHorizontalPx: Int,
+        val cancelSizePx: Int,
+        val cancelMarginStartPx: Int,
+        val textSizeSp: Float,
+    )
+
+    data class PickerSearchListSpec(
+        val itemMarginHorizontalPx: Int,
+        val innerMarginHorizontalPx: Int,
+        val rowHeightPx: Int,
+        val iconSizePx: Int,
+        val filterIconMarginStartPx: Int,
+        val filterIconMarginEndPx: Int,
+        val filterIconMarginVerticalPx: Int,
+        val itemIconMarginStartPx: Int,
+        val itemIconMarginEndPx: Int,
+        val arrowMarginStartPx: Int,
+        val arrowPaddingEndPx: Int,
+        val itemTitleTextSizeSp: Float,
+        val headerMinHeightPx: Int,
+        val headerPaddingVerticalPx: Int,
+        val headerTitleTextSizeSp: Float,
+        val dividerMarginHorizontalPx: Int,
+    )
+
     data class GridSpec(
         val contentWidth: Int,
         val cellSize: Int,
@@ -442,5 +475,80 @@ internal object AppVaultLogic {
             iconMarginEndPx = iconMarginEndPx,
             textSizeSp = textSizeSp,
         )
+    }
+
+    fun computePickerSearchBarSpec(
+        density: Float,
+        actionBarHeightPx: Int,
+        actionBarPaddingTopPx: Int,
+    ): PickerSearchBarSpec? {
+        val nav = computePickerNavSearchSpec(
+            density = density,
+            actionBarHeightPx = actionBarHeightPx,
+            actionBarPaddingTopPx = actionBarPaddingTopPx,
+        ) ?: return null
+        val fallbackBottom = (10f * density).roundToInt()
+        val bottomMarginPx = if (actionBarHeightPx > 0) {
+            (actionBarHeightPx - nav.topMarginPx - nav.heightPx).coerceAtLeast(fallbackBottom)
+        } else {
+            fallbackBottom
+        }
+        return PickerSearchBarSpec(
+            heightPx = nav.heightPx,
+            topMarginPx = nav.topMarginPx,
+            bottomMarginPx = bottomMarginPx,
+            horizontalMarginPx = nav.horizontalMarginPx,
+            iconSizePx = nav.iconSizePx,
+            iconMarginStartPx = nav.iconMarginStartPx,
+            iconMarginEndPx = nav.iconMarginEndPx,
+            clearMarginHorizontalPx = (6f * density).roundToInt(),
+            cancelSizePx = nav.heightPx,
+            cancelMarginStartPx = (8f * density).roundToInt(),
+            textSizeSp = nav.textSizeSp,
+        )
+    }
+
+    fun computePickerSearchListSpec(density: Float): PickerSearchListSpec? {
+        if (density <= 0f) return null
+        return PickerSearchListSpec(
+            itemMarginHorizontalPx = (12.5f * density).roundToInt(),
+            innerMarginHorizontalPx = (18f * density).roundToInt(),
+            rowHeightPx = (58f * density).roundToInt().coerceAtLeast(1),
+            iconSizePx = (34f * density).roundToInt().coerceAtLeast(1),
+            filterIconMarginStartPx = (16f * density).roundToInt(),
+            filterIconMarginEndPx = (12f * density).roundToInt(),
+            filterIconMarginVerticalPx = (12f * density).roundToInt(),
+            itemIconMarginStartPx = (12f * density).roundToInt(),
+            itemIconMarginEndPx = (10f * density).roundToInt(),
+            arrowMarginStartPx = (4f * density).roundToInt(),
+            arrowPaddingEndPx = (12f * density).roundToInt(),
+            itemTitleTextSizeSp = 15f,
+            headerMinHeightPx = (44f * density).roundToInt().coerceAtLeast(1),
+            headerPaddingVerticalPx = (8f * density).roundToInt(),
+            headerTitleTextSizeSp = 14f,
+            dividerMarginHorizontalPx = (18f * density).roundToInt(),
+        )
+    }
+
+    fun computePadFilterLayoutWidthPx(
+        w42Px: Int,
+        colGapPx: Int,
+        parentWidthPx: Int,
+        density: Float,
+        isLandscape: Boolean,
+        isReplace: Boolean,
+    ): Int? {
+        if (isReplace || w42Px <= 0 || density <= 0f) return null
+        val desired = if (isLandscape) {
+            w42Px * 2 + colGapPx.coerceAtLeast(0)
+        } else {
+            maxOf(w42Px, (360f * density).roundToInt())
+        }
+        return if (parentWidthPx > 0) {
+            val maxAllowed = (parentWidthPx - (32f * density).roundToInt()).coerceAtLeast(w42Px)
+            desired.coerceAtMost(maxAllowed)
+        } else {
+            desired
+        }
     }
 }
