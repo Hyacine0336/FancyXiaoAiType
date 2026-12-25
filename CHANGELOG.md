@@ -4,23 +4,25 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
 
 - Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Cyrene`；APK `versionCode` 保持单调递增（当前为 `10033`），以便直接覆盖更新。
+- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Cyrene`；APK `versionCode` 保持单调递增（当前为 `10034`），以便直接覆盖更新。
 
 ---
 
 ## [1.3.1-Cyrene] - 2026-12-25
 
-> Based on upstream `1.3.0` (`versionCode = 10033`).  
-> 基于上游 `1.3.0` 版本（`versionCode = 10033`）。
+> Based on upstream `1.3.0` (`versionCode = 10034`).  
+> 基于上游 `1.3.0` 版本（`versionCode = 10034`）。
 
 ### 中文
 
 #### 新增 (Added)
 - **解锁手机付费 / 趣味小部件（实验性，默认关闭）**：在「负一屏」设置页新增独立开关。开启后仅在 `com.miui.personalassistant` 进程内解锁手机端付费/趣味 MAML 小部件入口与已购清单图标：
   - 通过 `ThreadLocal` 限定 `utils.s.C()` 作用域，仅在 `MamlConfigUtil.a()` 与 `PickerHomeFragment.setUpPaidRelateElementVisibility()` 期间生效，不修改全局系统属性，不影响平板控制中心、壁纸与桌面小部件尺寸；
-  - 将智能助理网络请求中的 `terminal` 重写为 `"phone"`，并在 `DisplayCardConverterManager` 对无 `gridId` 或被过滤为空的手机端卡片回退至 `DefaultDisplayTransformer`；
-  - 在平板双列网格中让 `viewType == 1002` 的分组标题占满整行；
+  - 将智能助理网络请求中的 `terminal` 重写为 `"phone"`（仅在选择界面激活时生效），并在 `DisplayCardConverterManager` 开启时直接走 `DefaultDisplayTransformer` 转换，避免 `GridDisplayTransformer` 原地修改 `cardType` 导致右侧内容加载失败；
+  - 在平板双列网格中让 `viewType == 1002 / 36 / 38` 的标题与横幅卡片占满整行；
+  - 禁用平板端右侧推荐页底部重复追加的手机端应用列表（`PickerMainViewModel.shouldLoadAppList()`）；
   - 说明：免费及已购买的手机 MAML 小部件可直接添加到平板桌面；新购买流程仍取决于平板端主题商店是否提供 `BuyWidget` 页面。
+- **固定 Release 签名**：为 GitHub Actions 配置固定签名密钥（Secrets），避免每次构建使用随机临时 debug 签名导致无法覆盖更新。从早期随机签名包升级时需卸载重装一次，后续版本均可直接覆盖更新。
 - **工程化与自动化发布**：
   - 抽离 `AppVaultLogic` 纯逻辑并补充 JVM 单元测试（`AppVaultLogicTest`、`PrefKeysContractTest`）；
   - 新增 GitHub Actions 远端编译与 Release 发布工作流（`.github/workflows/release.yml`），自动运行单测、编译 Release APK 并从 `CHANGELOG.md` 提取中英文更新日志。
@@ -67,9 +69,11 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 #### Added
 - **Unlock Phone Paid / Fun MAML Widgets (Experimental, Off by Default)**: Added a dedicated toggle under Negative Screen settings scoped strictly to `com.miui.personalassistant`:
   - Uses a `ThreadLocal` guard on `utils.s.C()` limited to `MamlConfigUtil.a()` and `PickerHomeFragment.setUpPaidRelateElementVisibility()`, with zero global system property spoofing (Control Center, wallpaper, and desktop widget sizing remain untouched);
-  - Rewrites `terminal` to `"phone"` in `CommonParamsUtil` and falls back to `DefaultDisplayTransformer` in `DisplayCardConverterManager` for phone-format cards without a `gridId` or filtered to an empty grid result;
-  - Makes section headers (`viewType == 1002`) span the full row in the 2-column tablet picker grid;
+  - Rewrites `terminal` to `"phone"` in `CommonParamsUtil` (scoped to active picker sessions) and routes directly through `DefaultDisplayTransformer` in `DisplayCardConverterManager` so `GridDisplayTransformer` does not mutate `cardType` in-place;
+  - Makes section headers and phone banner cards (`viewType == 1002 / 36 / 38`) span the full row in the 2-column tablet picker grid;
+  - Disables the duplicate phone app list appended at the bottom of the tablet picker (`PickerMainViewModel.shouldLoadAppList()`);
   - Note: Free and already-purchased phone MAML widgets can be added directly to the tablet desktop; initiating new purchases still requires phone ThemeManager if tablet ThemeManager lacks `BuyWidget`.
+- **Persistent Release Signing**: Configured a persistent signing keystore via GitHub Actions Secrets so subsequent releases share the same signature for seamless in-place updates (upgrading from earlier randomly signed debug builds requires one uninstall).
 - **Testing & Automated Release Pipeline**:
   - Extracted pure JVM logic (`AppVaultLogic`) with unit tests (`AppVaultLogicTest`, `PrefKeysContractTest`);
   - Added GitHub Actions workflow (`.github/workflows/release.yml`) to run unit tests, build the release APK, and publish GitHub Releases with bilingual notes extracted from `CHANGELOG.md`.

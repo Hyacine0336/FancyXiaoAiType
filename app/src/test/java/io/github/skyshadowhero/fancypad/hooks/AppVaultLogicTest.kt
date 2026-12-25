@@ -273,25 +273,29 @@ class AppVaultLogicTest {
 
     @Test
     fun shouldRewriteTerminalToPhone_truthTable() {
-        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, shortcutEnabled = false, isShortcutRequest = false))
-        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, shortcutEnabled = true, isShortcutRequest = false))
-        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, shortcutEnabled = true, isShortcutRequest = true))
-        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, shortcutEnabled = true, isShortcutRequest = false))
-        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, shortcutEnabled = false, isShortcutRequest = true))
+        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, pickerActive = true, shortcutEnabled = false, isShortcutRequest = false))
+        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, pickerActive = false, shortcutEnabled = false, isShortcutRequest = false))
+        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, pickerActive = true, shortcutEnabled = true, isShortcutRequest = false))
+        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, pickerActive = false, shortcutEnabled = true, isShortcutRequest = true))
+        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, pickerActive = true, shortcutEnabled = true, isShortcutRequest = false))
+        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, pickerActive = false, shortcutEnabled = false, isShortcutRequest = true))
     }
 
     @Test
-    fun shouldFallbackToDefaultDisplayTransformer_handlesPhoneAndGridCards() {
-        assertFalse(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 0, hasAnyValidGridId = false, gridDisplayCount = 0))
-        assertFalse(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 5, hasAnyValidGridId = true, gridDisplayCount = 3))
-        assertTrue(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 5, hasAnyValidGridId = false, gridDisplayCount = 3))
-        assertTrue(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 5, hasAnyValidGridId = true, gridDisplayCount = 0))
+    fun shouldUseDefaultDisplayTransformerDirectly_handlesPaidAndShortcut() {
+        assertFalse(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = true, quickOnly = false, shortcutEnabled = false, inputCardCount = 0))
+        assertTrue(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = true, quickOnly = false, shortcutEnabled = false, inputCardCount = 10))
+        assertTrue(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = false, quickOnly = true, shortcutEnabled = true, inputCardCount = 6))
+        assertFalse(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = false, quickOnly = false, shortcutEnabled = true, inputCardCount = 10))
+        assertFalse(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = false, quickOnly = true, shortcutEnabled = false, inputCardCount = 6))
     }
 
     @Test
-    fun shouldSpanFullRowInPadGrid_checksServiceDirectAndSectionHeader() {
+    fun shouldSpanFullRowInPadGrid_checksServiceDirectAndPhoneFullRowTypes() {
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = true, paidUnlockEnabled = false, itemViewType = null))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1002))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 36))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 38))
         assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 1002))
         assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1))
     }

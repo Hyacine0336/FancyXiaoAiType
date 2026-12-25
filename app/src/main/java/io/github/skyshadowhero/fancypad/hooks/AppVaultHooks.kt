@@ -90,6 +90,8 @@ class AppVaultHooks(private val module: XposedInterface) {
             "com.miui.personalassistant.picker.business.list.bean.PickerNavExpandContent"
         const val PICKER_HOME_FRAGMENT_CLASS =
             "com.miui.personalassistant.picker.business.home.pages.PickerHomeFragment"
+        const val PICKER_MAIN_VIEW_MODEL_CLASS =
+            "com.miui.personalassistant.picker.business.home.viewmodel.PickerMainViewModel"
         const val PICKER_SERVICE_DIRECT_FRAGMENT_CLASS =
             "com.miui.personalassistant.picker.business.home.pages.PickerHomeServiceDirectFragment"
         /** 导航栏条目类型：-2=推荐，-4=快捷功能（service direct）。 */
@@ -405,6 +407,13 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 13) 可选解锁手机端付费/趣味 MAML 小部件入口与已购清单，不改全局系统属性。
         if (hookPaidWidgets(cl)) markInstalled("PaidWidgets") else markFailed("PaidWidgets")
+
+        // 14) 平板端左侧已显示应用列表，禁止右侧推荐页底部重复追加手机端应用列表。
+        if (hookPickerSuppressBottomAppList(cl)) {
+            markInstalled("PickerNoBottomAppList")
+        } else {
+            markFailed("PickerNoBottomAppList")
+        }
 
         if (ok > 0) installed = true
         L.i(
@@ -723,6 +732,9 @@ class AppVaultHooks(private val module: XposedInterface) {
                         val activity = chain.thisObject as? Activity ?: return@runCatching
                         val clsName = activity.javaClass.name
                         if (!clsName.startsWith("com.miui.personalassistant.")) return@runCatching
+                        if (clsName == PICKER_HOME_ACTIVITY_CLASS) {
+                            activePickers[activity] = true
+                        }
                         val isTarget = clsName == PICKER_HOME_ACTIVITY_CLASS ||
                             clsName.contains("Picker", ignoreCase = true) ||
                             clsName.contains("Edit", ignoreCase = true)
@@ -1539,6 +1551,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                             HookPrefs.refreshAppVault(module)
                             if (isPad() && AppVaultLogic.shouldRewriteTerminalToPhone(
                                     paidUnlockEnabled = HookPrefs.homePaidWidgetUnlock(),
+                                    pickerActive = isPickerActive(),
                                     shortcutEnabled = HookPrefs.homeShortcutEntryEnabled(),
                                     isShortcutRequest = shortcutPageRequest.get() == true,
                                 )
@@ -1593,52 +1606,36 @@ class AppVaultHooks(private val module: XposedInterface) {
                         return transformerCls.getMethod("a", List::class.java)
                             .invoke(transformer, list)
                     }
-                    if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
-                        var quickHandled: Any? = null
-                        runCatching {
-                            val quickOnly = !list.isNullOrEmpty() && list.all {
-                                it != null && runCatching {
-                                    it.javaClass.getMethod("getCardType")
-                                        .invoke(it) == QUICK_FUNCTION_CARD_TYPE
-                                }.getOrDefault(false)
-                            }
-                            if (quickOnly) {
-                                val transformed = runDefaultTransformer()
-                                if (transformed != null) {
-                                    L.i("event=appvault_shortcut_transform cards=${list.size}")
-                                    quickHandled = transformed
-                                }
-                            }
-                        }.onFailure { L.e("event=appvault_shortcut_transform_failed", it) }
-                        if (quickHandled != null) return@intercept quickHandled
-                    }
-                    val result = chain.proceed()
-                    if (HookPrefs.homePaidWidgetUnlock() && isPad() && !list.isNullOrEmpty()) {
-                        runCatching {
-                            val hasValidGridId = list.any { card ->
-                                card != null && runCatching {
-                                    (card.javaClass.getMethod("getGridId").invoke(card) as? Int ?: -1) >= 0
-                                }.getOrDefault(false)
-                            }
-                            val displayListField = result?.javaClass?.declaredFields?.firstOrNull {
-                                List::class.java.isAssignableFrom(it.type)
-                            }?.apply { isAccessible = true }
-                            val displayCount = (displayListField?.get(result) as? List<*>)?.size ?: 0
-                            if (AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(
-                                    inputCardCount = list.size,
-                                    hasAnyValidGridId = hasValidGridId,
-                                    gridDisplayCount = displayCount,
+                    HookPrefs.refreshAppVault(module)
+                    val paidEnabled = HookPrefs.homePaidWidgetUnlock()
+                    val shortcutEnabled = HookPrefs.homeShortcutEntryEnabled()
+                    if (isPad() && !list.isNullOrEmpty()) {
+                        val quickOnly = shortcutEnabled && list.all {
+                            it != null && runCatching {
+                                it.javaClass.getMethod("getCardType")
+                                    .invoke(it) == QUICK_FUNCTION_CARD_TYPE
+                            }.getOrDefault(false)
+                        }
+                        if (AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(
+                                paidUnlockEnabled = paidEnabled,
+                                quickOnly = quickOnly,
+                                shortcutEnabled = shortcutEnabled,
+                                inputCardCount = list.size,
+                            )
+                        ) {
+                            val transformed = runCatching { runDefaultTransformer() }
+                                .onFailure { L.e("event=appvault_default_transform_failed", it) }
+                                .getOrNull()
+                            if (transformed != null) {
+                                L.i(
+                                    "event=appvault_default_transform " +
+                                        "cards=${list.size} paid=$paidEnabled quick=$quickOnly",
                                 )
-                            ) {
-                                val transformed = runDefaultTransformer()
-                                if (transformed != null) {
-                                    L.i("event=appvault_paid_display_fallback cards=${list.size} hasGrid=$hasValidGridId")
-                                    return@intercept transformed
-                                }
+                                return@intercept transformed
                             }
-                        }.onFailure { L.e("event=appvault_paid_display_fallback_failed", it) }
+                        }
                     }
-                    result
+                    chain.proceed()
                 }
             hooked++
             L.i("event=appvault_hook_installed target=DisplayCardConverterManager")
@@ -1962,6 +1959,32 @@ class AppVaultHooks(private val module: XposedInterface) {
         }.onFailure { L.e("event=appvault_paid_bought_icon_hook_failed", it) }
 
         return hooked > 0
+    }
+
+    private fun hookPickerSuppressBottomAppList(cl: ClassLoader): Boolean {
+        return runCatching {
+            val vmCls = cl.loadClass(PICKER_MAIN_VIEW_MODEL_CLASS)
+            val shouldLoad = vmCls.declaredMethods.firstOrNull {
+                it.name == "shouldLoadAppList" && it.parameterCount == 0
+            }?.apply { isAccessible = true }
+                ?: error("$PICKER_MAIN_VIEW_MODEL_CLASS.shouldLoadAppList() not found")
+            module.hook(shouldLoad)
+                .setId("appvault_picker_no_bottom_applist")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    HookPrefs.refreshAppVault(module)
+                    if (HookPrefs.homeAssistantLayoutFit() && isPadDevice(cl)) {
+                        false
+                    } else {
+                        chain.proceed()
+                    }
+                }
+            L.i("event=appvault_hook_installed target=PickerMainViewModel#shouldLoadAppList")
+            true
+        }.getOrElse {
+            L.e("event=appvault_picker_no_bottom_applist_hook_failed", it)
+            false
+        }
     }
 
     private fun findMethodInHierarchy(cls: Class<*>, name: String): Method? {

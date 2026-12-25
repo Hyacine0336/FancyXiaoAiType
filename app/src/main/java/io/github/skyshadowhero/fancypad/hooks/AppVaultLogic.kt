@@ -22,6 +22,8 @@ internal object AppVaultLogic {
     const val PICKER_PORT_DESIGN_WIDTH_DP = 725f
     const val DEFAULT_PICKER_NAV_SEARCH_FALLBACK_TOP_MARGIN_DP = 20f
     const val SECTION_TITLE_VIEW_TYPE = 1002
+    const val DIAMOND_GRID_VIEW_TYPE = 36
+    const val QUICK_FUNCTION_VIEW_TYPE = 38
 
     data class GridSpec(
         val contentWidth: Int,
@@ -232,20 +234,27 @@ internal object AppVaultLogic {
 
     fun shouldRewriteTerminalToPhone(
         paidUnlockEnabled: Boolean,
+        pickerActive: Boolean,
         shortcutEnabled: Boolean,
         isShortcutRequest: Boolean,
-    ): Boolean = paidUnlockEnabled || (shortcutEnabled && isShortcutRequest)
+    ): Boolean = (paidUnlockEnabled && pickerActive) || (shortcutEnabled && isShortcutRequest)
 
-    fun shouldFallbackToDefaultDisplayTransformer(
+    fun shouldUseDefaultDisplayTransformerDirectly(
+        paidUnlockEnabled: Boolean,
+        quickOnly: Boolean,
+        shortcutEnabled: Boolean,
         inputCardCount: Int,
-        hasAnyValidGridId: Boolean,
-        gridDisplayCount: Int,
-    ): Boolean = inputCardCount > 0 && (!hasAnyValidGridId || gridDisplayCount <= 0)
+    ): Boolean = inputCardCount > 0 && (paidUnlockEnabled || (shortcutEnabled && quickOnly))
 
     fun shouldSpanFullRowInPadGrid(
         isServiceDirectFragment: Boolean,
         paidUnlockEnabled: Boolean,
         itemViewType: Int?,
-    ): Boolean = isServiceDirectFragment ||
-        (paidUnlockEnabled && itemViewType == SECTION_TITLE_VIEW_TYPE)
+    ): Boolean = isServiceDirectFragment || (
+        paidUnlockEnabled && (
+            itemViewType == SECTION_TITLE_VIEW_TYPE ||
+                itemViewType == DIAMOND_GRID_VIEW_TYPE ||
+                itemViewType == QUICK_FUNCTION_VIEW_TYPE
+            )
+        )
 }
