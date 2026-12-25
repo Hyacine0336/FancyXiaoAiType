@@ -1,8 +1,12 @@
 package io.github.skyshadowhero.fancypad.hooks
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.util.DisplayMetrics
+import android.view.View
 import android.view.Window
 import android.view.WindowManager
 import io.github.libxposed.api.XposedInterface
@@ -10,6 +14,7 @@ import io.github.skyshadowhero.fancypad.L
 import java.lang.reflect.Field
 import java.lang.reflect.Method
 import java.lang.reflect.Modifier
+import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
@@ -126,19 +131,33 @@ class AppVaultHooks(private val module: XposedInterface) {
     private var cellFields: CellFields? = null
 
     @Volatile
+    private var cellInitMethod: Method? = null
+
+    @Volatile
     private var spanFields: SpanFields? = null
+
+    @Volatile
+    private var floatingWidthField: Field? = null
+
+    @Volatile
+    private var heightRatioField: Field? = null
 
     @Volatile
     private var lastApplied = ""
 
-    private val resizedParents = WeakHashMap<Any, Boolean>()
+    private val resizedParents = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
+
+    private val previewOrigSizes = Collections.synchronizedMap(WeakHashMap<Any, Pair<Int, Int>>())
+
+    /** 当前活跃的小部件选择器 Activity/Fragment 实例。 */
+    private val activePickers = Collections.synchronizedMap(WeakHashMap<Any, Boolean>())
 
     /** 宿主 picker 的 openSource：1=负一屏，2=桌面，3=其他；-1=未知（按负一屏处理）。 */
     @Volatile
     private var pickerOpenSource: Int = -1
 
     /** 记录 ItemInfo 被我们放大前的宿主原始 span，供「添加到桌面」时还原。 */
-    private val hostSpans = WeakHashMap<Any, Pair<Int, Int>>()
+    private val hostSpans = Collections.synchronizedMap(WeakHashMap<Any, Pair<Int, Int>>())
 
     private val padLastOrientation = WeakHashMap<Any, Int>()
     private val padLastScreenSize = WeakHashMap<Any, Int>()
@@ -155,37 +174,60 @@ class AppVaultHooks(private val module: XposedInterface) {
     fun install(cl: ClassLoader): Boolean {
         if (installed) return true
         var ok = 0
+        val installedHooks = mutableListOf<String>()
+        val failedHooks = mutableListOf<String>()
+        fun markInstalled(name: String) {
+            ok++
+            installedHooks.add(name)
+        }
+        fun markFailed(name: String) {
+            failedHooks.add(name)
+        }
 
         // 1) 网格尺寸：宿主每次初始化 CellConfig 后重算 cellWidth / contentWidth。
         runCatching {
             val cellCls = cl.loadClass(CELL_CONFIG_CLASS)
             val fields = resolveCellFields(cellCls) ?: error("CellConfig fields not found")
             cellFields = fields
+            val deviceAdapterCls = cl.loadClass(DEVICE_ADAPTER_CLASS)
             val init = cellCls.declaredMethods.firstOrNull {
-                it.name == "b" && Modifier.isStatic(it.modifiers) && it.parameterCount == 2
+                it.name == "b" && Modifier.isStatic(it.modifiers) && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Context::class.java &&
+                    it.parameterTypes[1].isAssignableFrom(deviceAdapterCls)
+            } ?: cellCls.declaredMethods.firstOrNull {
+                Modifier.isStatic(it.modifiers) && it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Context::class.java &&
+                    it.parameterTypes[1].isAssignableFrom(deviceAdapterCls)
             } ?: error("CellConfig.b(Context, DeviceAdapter) not found")
+            cellInitMethod = init
             module.hook(init)
                 .setId("appvault_cell_config")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        if (HookPrefs.homeOptimizeEnabled() && isNegativeScreenContext()) {
-                            val ctx = chain.getArg(0) as? Context
-                            if (ctx != null) {
-                                applyGridFix(ctx, chain.getArg(1), fields)
-                            }
+                        HookPrefs.refreshAppVault(module)
+                        val ctx = chain.getArg(0) as? Context
+                        if (HookPrefs.homeOptimizeEnabled() &&
+                            ctx != null &&
+                            !isPickerContext(ctx) &&
+                            isNegativeScreenContext()
+                        ) {
+                            applyGridFix(ctx, chain.getArg(1), fields)
                         }
-                    }
+                    }.onFailure { L.e("event=appvault_cell_config_failed", it) }
                     result
                 }
-            ok++
+            markInstalled("CellConfig")
             L.i("event=appvault_hook_installed target=CellConfig")
-        }.onFailure { L.e("event=appvault_cell_config_hook_failed", it) }
+        }.onFailure {
+            markFailed("CellConfig")
+            L.e("event=appvault_cell_config_hook_failed", it)
+        }
 
         // 2) 关键修复：平板下宿主把卡片 span 减半（2x2 → 1x1、4x2 → 2x1）。
-        //    这里在 CardSpanUtil.a 之后把 configSpan 恢复回 span，新添加的小部件就按
-        //    声明的 2x2 / 4x2 等原始规格摆放。8x4 超过 4 列网格，保持宿主的 4x2。
+        //    这里在 CardSpanUtil.a 之后记录原始宿主 span；仅在选择器未激活且非桌面上下文时
+        //    把 configSpan 恢复回 span，避免选择器预览卡片在 2 列布局下被提前放大错位。
         runCatching {
             val itemCls = cl.loadClass(ITEM_INFO_CLASS)
             val fields = SpanFields(
@@ -205,18 +247,32 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
-                        if (HookPrefs.homeOptimizeEnabled() && isNegativeScreenContext()) {
+                        HookPrefs.refreshAppVault(module)
+                        if (HookPrefs.homeOptimizeEnabled()) {
                             val info = chain.getArg(0)
-                            if (info != null) restoreSpans(info, fields)
+                            if (info != null) {
+                                recordHostSpan(info, fields)
+                                if (AppVaultLogic.shouldInflateSpanOnBind(
+                                        isPickerActive(),
+                                        pickerOpenSource,
+                                    )
+                                ) {
+                                    restoreSpans(info, fields)
+                                }
+                            }
                         }
-                    }
+                    }.onFailure { L.e("event=appvault_card_span_failed", it) }
                     result
                 }
-            ok++
+            markInstalled("CardSpanUtil")
             L.i("event=appvault_hook_installed target=CardSpanUtil")
-        }.onFailure { L.e("event=appvault_card_span_hook_failed", it) }
+        }.onFailure {
+            markFailed("CardSpanUtil")
+            L.e("event=appvault_card_span_hook_failed", it)
+        }
 
-        // 3) 服务卡片走 AppWidgetFactoryImpl.create，同样把 2x2 写成 1x1；恢复成 2x2。
+        // 3) 服务卡片走 AppWidgetFactoryImpl.create，同样把 2x2 写成 1x1；
+        //    仅对非选择器（负一屏 overlay）视图恢复成 2x2。
         runCatching {
             val fields = spanFields ?: error("ItemInfo span fields unavailable")
             val factoryCls = cl.loadClass(SERVICE_WIDGET_FACTORY_CLASS)
@@ -229,19 +285,29 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         if (HookPrefs.homeOptimizeEnabled() &&
                             isNegativeScreenContext() &&
                             result != null
                         ) {
-                            val tag = result.javaClass.getMethod("getTag").invoke(result)
-                            if (tag != null) restoreSpans(tag, fields)
+                            val view = result as? View
+                            if (view == null || !isPickerContext(view.context)) {
+                                val tag = result.javaClass.getMethod("getTag").invoke(result)
+                                if (tag != null) {
+                                    recordHostSpan(tag, fields)
+                                    restoreSpans(tag, fields)
+                                }
+                            }
                         }
-                    }
+                    }.onFailure { L.e("event=appvault_service_widget_span_failed", it) }
                     result
                 }
-            ok++
+            markInstalled("AppWidgetFactoryImpl")
             L.i("event=appvault_hook_installed target=AppWidgetFactoryImpl")
-        }.onFailure { L.e("event=appvault_service_widget_span_hook_failed", it) }
+        }.onFailure {
+            markFailed("AppWidgetFactoryImpl")
+            L.e("event=appvault_service_widget_span_hook_failed", it)
+        }
 
         // 4) 平板默认禁用拖拽堆叠：DragStackController 的 c=false。开关打开时把它
         //    改回 true，让拖到同类小部件上时可以创建/加入堆叠。
@@ -255,6 +321,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         if (HookPrefs.homeStackEnabled()) {
                             val self = chain.thisObject
                             if (!enabled.getBoolean(self)) {
@@ -265,118 +332,77 @@ class AppVaultHooks(private val module: XposedInterface) {
                     }.onFailure { L.e("event=appvault_stack_unlock_failed", it) }
                     result
                 }
-            ok++
+            markInstalled("DragStackController")
             L.i("event=appvault_hook_installed target=DragStackController")
-        }.onFailure { L.e("event=appvault_drag_stack_hook_failed", it) }
+        }.onFailure {
+            markFailed("DragStackController")
+            L.e("event=appvault_drag_stack_hook_failed", it)
+        }
 
         // 5) 手机版智能助理把浮动底部弹层的宽度写死为 392dp；这样在平板上
-        //    2 列小部件卡片会挤出可见区域。开关打开时改为平板布局的设计宽度。
-        runCatching {
-            val behaviorCls = cl.loadClass(BOTTOM_SHEET_BEHAVIOR_CLASS)
-            val floatingWidth = behaviorCls.getDeclaredField("e0").apply { isAccessible = true }
-            val heightRatio = behaviorCls.getDeclaredField("g0").apply { isAccessible = true }
-            val ctor = behaviorCls.getDeclaredConstructor(
-                Context::class.java,
-                android.util.AttributeSet::class.java,
-            )
-            module.hook(ctor)
-                .setId("appvault_sheet_width")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val result = chain.proceed()
-                    runCatching {
-                        if (HookPrefs.homeAssistantLayoutFit()) {
-                            val ctx = chain.getArg(0) as? Context ?: return@runCatching
-                            if (ctx.resources.configuration.smallestScreenWidthDp >= 600) {
-                                val id = ctx.resources.getIdentifier(
-                                    "pa_layout_picker_activity_content_width",
-                                    "dimen",
-                                    ASSISTANT_PACKAGE,
-                                )
-                                if (id != 0) {
-                                    val target = ctx.resources.getDimensionPixelSize(id)
-                                    val self = chain.thisObject
-                                    if (target > floatingWidth.getInt(self)) {
-                                        floatingWidth.setInt(self, target)
-                                        L.i("event=appvault_sheet_width width=$target")
-                                    }
-                                    // 弹层内容高度固定；把行为高度对齐到内容高度，去掉底部空白。
-                                    val contentHeightId = ctx.resources.getIdentifier(
-                                        "pa_setting_fragment_height",
-                                        "dimen",
-                                        ASSISTANT_PACKAGE,
-                                    )
-                                    if (contentHeightId != 0) {
-                                        val contentHeight =
-                                            ctx.resources.getDimensionPixelSize(contentHeightId)
-                                        val screenHeight =
-                                            ctx.resources.displayMetrics.heightPixels
-                                        if (contentHeight > 0 && screenHeight > 0) {
-                                            val targetRatio =
-                                                contentHeight.toFloat() / screenHeight
-                                            if (targetRatio in 0.1f..0.98f &&
-                                                heightRatio.getFloat(self) > targetRatio
-                                            ) {
-                                                heightRatio.setFloat(self, targetRatio)
-                                                L.i("event=appvault_sheet_height ratio=$targetRatio")
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }.onFailure { L.e("event=appvault_sheet_width_failed", it) }
-                    result
-                }
-            ok++
-            L.i("event=appvault_hook_installed target=BottomSheetBehavior")
-        }.onFailure { L.e("event=appvault_sheet_width_hook_failed", it) }
+        //    2 列小部件卡片会挤出可见区域。开关打开时动态定位宽度字段并改为平板设计宽度；
+        //    高度比例仅对设置/编辑弹层生效，绝不套用到小部件选择器。
+        if (hookBottomSheetFit(cl)) {
+            markInstalled("BottomSheetBehavior")
+        } else {
+            markFailed("BottomSheetBehavior")
+        }
 
-        // 6) 编辑页顶部预览缩到 50%，并把预览占位高度一起减半，把空间让给滚动区。
-        hookPreviewResize(
+        // 6) 编辑页顶部预览缩到 50%（幂等），并把预览占位高度一起减半，把空间让给滚动区。
+        val appWidgetPreviewOk = hookPreviewResize(
             cl,
             EDIT_APPWIDGET_FRAGMENT_CLASS,
             findMethod(cl, EDIT_APPWIDGET_FRAGMENT_CLASS, "w", Int::class.javaPrimitiveType!!),
             "appvault_preview_appwidget",
         )
-        hookPreviewResize(
+        if (appWidgetPreviewOk) markInstalled("EditAppWidgetPreview") else markFailed("EditAppWidgetPreview")
+
+        val mamlPreviewOk = hookPreviewResize(
             cl,
             MAML_EDIT_FRAGMENT_CLASS,
             findMethod(cl, MAML_EDIT_FRAGMENT_CLASS, "D", String::class.java),
             "appvault_preview_maml",
         )
+        if (mamlPreviewOk) markInstalled("MamlEditPreview") else markFailed("MamlEditPreview")
 
-        // 7) 负一屏作用域隔离：记录 picker 来源；添加小部件时按目标决定是否恢复 span，
-        //    添加到桌面则还原宿主原始 span，保证桌面布局不被放大。
-        if (hookPickerScope(cl)) ok++
+        // 7) 负一屏作用域隔离：记录 picker 活跃状态与来源；添加/替换小部件时按目标决定
+        //    是否恢复 span，添加到桌面则还原宿主原始 span，保证桌面布局不被放大。
+        if (hookPickerScope(cl)) markInstalled("PickerScope") else markFailed("PickerScope")
 
         // 8) 手机版智能助理跑在平板上时，PhoneDeviceAdapter 不处理横竖屏旋转
         //    （只会强制把所有配置改回竖屏）。这里在平板旋转后重算网格、通知内容视图
         //    重新布局，并重新应用滑出进度，避免空白和负一屏整体偏到右侧。
-        if (hookPadOrientation(cl)) ok++
+        if (hookPadOrientation(cl)) markInstalled("PadOrientation") else markFailed("PadOrientation")
 
         // 9) 「快捷功能」（1x1 快捷卡片）入口：宿主只给折叠屏加导航入口、只给非平板
         //    创建内容页，平板的小部件选择器里因此完全没有这一项。开关打开时补回来，
         //    放在「推荐」下面。
-        if (hookShortcutEntry(cl)) ok++
+        if (hookShortcutEntry(cl)) markInstalled("ShortcutEntry") else markFailed("ShortcutEntry")
 
         if (ok > 0) installed = true
-        L.i("event=appvault_install_done hooks=$ok")
+        L.i(
+            "event=appvault_install_done hooks=$ok " +
+                "installed=[${installedHooks.joinToString(",")}] " +
+                "failed=[${failedHooks.joinToString(",")}]",
+        )
         return ok > 0
+    }
+
+    private fun recordHostSpan(info: Any, fields: SpanFields) {
+        if (!hostSpans.containsKey(info)) {
+            hostSpans[info] = fields.spanX.getInt(info) to fields.spanY.getInt(info)
+        }
     }
 
     /** 平板把 span 减半；把 configSpan（原声明规格）恢复回 span。 */
     private fun restoreSpans(info: Any, fields: SpanFields) {
-        val cfgX = fields.configSpanX.getInt(info)
-        val cfgY = fields.configSpanY.getInt(info)
-        // CellLayout 固定 4 列；8x4 等超出网格的规格保持宿主在平板上的 4x2。
-        if (cfgX in 1..4 && cfgY in 1..4) {
-            if (!hostSpans.containsKey(info)) {
-                hostSpans[info] = fields.spanX.getInt(info) to fields.spanY.getInt(info)
-            }
-            fields.spanX.setInt(info, cfgX)
-            fields.spanY.setInt(info, cfgY)
-        }
+        val restored = AppVaultLogic.computeRestoredSpan(
+            fields.configSpanX.getInt(info),
+            fields.configSpanY.getInt(info),
+        ) ?: return
+        recordHostSpan(info, fields)
+        fields.spanX.setInt(info, restored.first)
+        fields.spanY.setInt(info, restored.second)
     }
 
     /** 桌面添加：把之前被负一屏优化改大的 span 还原成宿主原始值。 */
@@ -385,6 +411,24 @@ class AppVaultHooks(private val module: XposedInterface) {
         fields.spanX.setInt(info, original.first)
         fields.spanY.setInt(info, original.second)
     }
+
+    private fun isPickerActive(): Boolean =
+        synchronized(activePickers) { activePickers.isNotEmpty() }
+
+    private fun unwrapActivityClassName(context: Context?): String? {
+        var current = context
+        var hops = 0
+        while (current != null && hops < 16) {
+            if (current is Activity) return current.javaClass.name
+            current = if (current is ContextWrapper) current.baseContext else null
+            hops++
+        }
+        return null
+    }
+
+    private fun isPickerContext(context: Context?): Boolean =
+        AppVaultLogic.classifySheetKind(unwrapActivityClassName(context)) ==
+            AppVaultLogic.SheetKind.PICKER
 
     /**
      * 当前是否在负一屏上下文：除明确从桌面打开（openSource=2）外都应用放大。
@@ -402,13 +446,192 @@ class AppVaultHooks(private val module: XposedInterface) {
         }
         if (staticInts.size < 4) return null
         val byName = staticInts.associateBy { it.name }
-        val w = byName["a"] ?: staticInts[0]
-        val h = byName["b"] ?: staticInts[1]
-        val content = byName["g"] ?: staticInts[3]
+        val w = (byName["a"] ?: staticInts[0]).apply { isAccessible = true }
+        val h = (byName["b"] ?: staticInts[1]).apply { isAccessible = true }
+        val content = (byName["g"] ?: staticInts[3]).apply { isAccessible = true }
         if (w === h || w === content || h === content) {
             return null
         }
         return CellFields(w, h, content)
+    }
+
+    private fun hookBottomSheetFit(cl: ClassLoader): Boolean {
+        return runCatching {
+            val behaviorCls = cl.loadClass(BOTTOM_SHEET_BEHAVIOR_CLASS)
+            var hookedAny = false
+
+            runCatching {
+                val ctor = behaviorCls.getDeclaredConstructor(
+                    Context::class.java,
+                    android.util.AttributeSet::class.java,
+                )
+                module.hook(ctor)
+                    .setId("appvault_sheet_width")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        runCatching {
+                            val ctx = chain.getArg(0) as? Context ?: return@runCatching
+                            applyBottomSheetFit(chain.thisObject, ctx)
+                        }.onFailure { L.e("event=appvault_sheet_width_failed", it) }
+                        result
+                    }
+                hookedAny = true
+            }.onFailure { L.w("event=appvault_sheet_ctor_attr_missing") }
+
+            runCatching {
+                val measure = behaviorCls.declaredMethods.firstOrNull {
+                    it.name == "onMeasureChild" && it.parameterCount == 6
+                }
+                if (measure != null) {
+                    module.hook(measure)
+                        .setId("appvault_sheet_measure")
+                        .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                        .intercept { chain ->
+                            runCatching {
+                                val child = chain.getArg(1) as? View
+                                val ctx = child?.context
+                                if (ctx != null) {
+                                    applyBottomSheetFit(chain.thisObject, ctx)
+                                }
+                            }.onFailure { L.e("event=appvault_sheet_measure_failed", it) }
+                            chain.proceed()
+                        }
+                    hookedAny = true
+                }
+            }.onFailure { L.w("event=appvault_sheet_measure_hook_failed") }
+
+            if (!hookedAny) error("No BottomSheetBehavior entry points hooked")
+            L.i("event=appvault_hook_installed target=BottomSheetBehavior")
+            true
+        }.getOrElse {
+            L.e("event=appvault_sheet_width_hook_failed", it)
+            false
+        }
+    }
+
+    private fun applyBottomSheetFit(self: Any?, ctx: Context) {
+        if (self == null) return
+        HookPrefs.refreshAppVault(module)
+        if (!HookPrefs.homeAssistantLayoutFit()) return
+        if (ctx.resources.configuration.smallestScreenWidthDp < 600) return
+
+        val sheetKind = AppVaultLogic.classifySheetKind(unwrapActivityClassName(ctx))
+        if (!AppVaultLogic.shouldWidenSheet(sheetKind)) return
+
+        val res = ctx.resources
+        val targetId = res.getIdentifier(
+            "pa_layout_picker_activity_content_width",
+            "dimen",
+            ASSISTANT_PACKAGE,
+        )
+        if (targetId == 0) return
+        val targetWidth = res.getDimensionPixelSize(targetId)
+        val screenWidth = res.displayMetrics.widthPixels
+
+        val phoneWidthId = res.getIdentifier(
+            "miuix_bottom_sheet_floating_width",
+            "dimen",
+            ASSISTANT_PACKAGE,
+        )
+        val expectedPhoneWidth = if (phoneWidthId != 0) {
+            runCatching { res.getDimensionPixelSize(phoneWidthId) }.getOrDefault(0)
+        } else {
+            (392f * res.displayMetrics.density).roundToInt()
+        }
+
+        val widthField = resolveFloatingWidthField(self, expectedPhoneWidth)
+        if (widthField != null) {
+            val currentWidth = widthField.getInt(self)
+            if (AppVaultLogic.isPhoneFloatingWidth(currentWidth, expectedPhoneWidth)) {
+                val newWidth = AppVaultLogic.computeSheetWidth(
+                    currentWidthPx = currentWidth,
+                    targetWidthPx = targetWidth,
+                    screenWidthPx = screenWidth,
+                )
+                if (newWidth != null) {
+                    widthField.setInt(self, newWidth)
+                    L.i("event=appvault_sheet_width kind=$sheetKind field=${widthField.name} width=$newWidth")
+                }
+            }
+        }
+
+        runCatching {
+            val getMaxWidth = self.javaClass.getMethod("getMaxWidth")
+            val setMaxWidth = self.javaClass.getMethod("setMaxWidth", Int::class.javaPrimitiveType)
+            val currentMax = getMaxWidth.invoke(self) as? Int ?: return@runCatching
+            if (AppVaultLogic.isPhoneFloatingWidth(currentMax, expectedPhoneWidth)) {
+                val newMax = AppVaultLogic.computeSheetWidth(currentMax, targetWidth, screenWidth)
+                if (newMax != null) {
+                    setMaxWidth.invoke(self, newMax)
+                }
+            }
+        }
+
+        // 仅在编辑/设置弹层对齐高度比例，绝不套用到小部件选择器。
+        if (!AppVaultLogic.shouldFitSettingsSheetHeight(sheetKind, isPickerActive())) return
+        val contentHeightId = res.getIdentifier(
+            "pa_setting_fragment_height",
+            "dimen",
+            ASSISTANT_PACKAGE,
+        )
+        if (contentHeightId == 0) return
+        val ratioField = resolveHeightRatioField(self.javaClass) ?: return
+        val currentRatio = ratioField.getFloat(self)
+        if (currentRatio !in 0.5f..1.0f) return
+        val contentHeight = res.getDimensionPixelSize(contentHeightId)
+        val screenHeight = res.displayMetrics.heightPixels
+        val targetRatio = AppVaultLogic.computeSettingsSheetHeightRatio(
+            currentRatio = currentRatio,
+            contentHeightPx = contentHeight,
+            screenHeightPx = screenHeight,
+        ) ?: return
+        ratioField.setFloat(self, targetRatio)
+        L.i("event=appvault_sheet_height kind=$sheetKind ratio=$targetRatio")
+    }
+
+    private fun resolveFloatingWidthField(self: Any, expectedPhoneWidth: Int): Field? {
+        floatingWidthField?.let { cached ->
+            val matches = runCatching {
+                AppVaultLogic.isPhoneFloatingWidth(cached.getInt(self), expectedPhoneWidth)
+            }.getOrDefault(false)
+            if (matches) return cached
+        }
+        val byName = findFieldInHierarchy(self.javaClass, "e0")
+        if (byName != null && byName.type == Int::class.javaPrimitiveType) {
+            val matches = runCatching {
+                AppVaultLogic.isPhoneFloatingWidth(byName.getInt(self), expectedPhoneWidth)
+            }.getOrDefault(false)
+            if (matches) {
+                floatingWidthField = byName
+                return byName
+            }
+        }
+        var c: Class<*>? = self.javaClass
+        while (c != null && c.name != "java.lang.Object") {
+            val match = c.declaredFields.firstOrNull { f ->
+                !Modifier.isStatic(f.modifiers) &&
+                    f.type == Int::class.javaPrimitiveType &&
+                    runCatching {
+                        f.isAccessible = true
+                        AppVaultLogic.isPhoneFloatingWidth(f.getInt(self), expectedPhoneWidth)
+                    }.getOrDefault(false)
+            }
+            if (match != null) {
+                floatingWidthField = match
+                return match
+            }
+            c = c.superclass
+        }
+        return null
+    }
+
+    private fun resolveHeightRatioField(cls: Class<*>): Field? {
+        heightRatioField?.let { return it }
+        val f = findFieldInHierarchy(cls, "g0") ?: return null
+        if (f.type != Float::class.javaPrimitiveType) return null
+        heightRatioField = f
+        return f
     }
 
     private fun findMethod(cl: ClassLoader, className: String, name: String, param: Class<*>): Method? =
@@ -419,21 +642,27 @@ class AppVaultHooks(private val module: XposedInterface) {
         className: String,
         method: Method?,
         id: String,
-    ) {
+    ): Boolean {
         if (method == null) {
             L.w("event=appvault_preview_method_missing class=$className")
-            return
+            return false
         }
-        runCatching {
+        return runCatching {
             val cls = cl.loadClass(className)
             val containerField = cls.getDeclaredField("d").apply { isAccessible = true }
             val parentField = cls.getDeclaredField("j").apply { isAccessible = true }
+            if (!View::class.java.isAssignableFrom(containerField.type) ||
+                !View::class.java.isAssignableFrom(parentField.type)
+            ) {
+                error("Preview fields are not View types on $className")
+            }
             module.hook(method)
                 .setId(id)
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         if (HookPrefs.homeAssistantLayoutFit()) {
                             halfPreview(chain.thisObject, containerField, parentField)
                         }
@@ -441,18 +670,28 @@ class AppVaultHooks(private val module: XposedInterface) {
                     result
                 }
             L.i("event=appvault_hook_installed target=$className#$id")
-        }.onFailure { L.e("event=${id}_hook_failed", it) }
+            true
+        }.getOrElse {
+            L.e("event=${id}_hook_failed", it)
+            false
+        }
     }
 
     private fun halfPreview(fragment: Any, containerField: Field, parentField: Field) {
-        val container = containerField.get(fragment) as? android.view.View ?: return
+        val container = containerField.get(fragment) as? View ?: return
         val lp = container.layoutParams ?: return
         if (lp.width > 0 && lp.height > 0) {
-            lp.width = (lp.width * 0.5f).roundToInt().coerceAtLeast(1)
-            lp.height = (lp.height * 0.5f).roundToInt().coerceAtLeast(1)
-            container.layoutParams = lp
+            val orig = synchronized(previewOrigSizes) {
+                previewOrigSizes.getOrPut(container) { lp.width to lp.height }
+            }
+            val half = AppVaultLogic.computeHalfPreviewSize(orig.first, orig.second)
+            if (half != null && (lp.width != half.first || lp.height != half.second)) {
+                lp.width = half.first
+                lp.height = half.second
+                container.layoutParams = lp
+            }
         }
-        val parent = parentField.get(fragment) as? android.view.View ?: return
+        val parent = parentField.get(fragment) as? View ?: return
         val res = parent.resources
         val id = res.getIdentifier(
             "pa_edit_maml_container_height_os2",
@@ -518,11 +757,9 @@ class AppVaultHooks(private val module: XposedInterface) {
                 ?: error("AssistantOverlayWindow.G not found")
             val stateManagerField =
                 findFieldByTypeName(overlayCls, SLIDING_PANE_STATE_MANAGER_CLASS)
-                    ?: error("SlidingPaneStateManager field not found")
             val windowField = findFieldByTypeName(overlayCls, "android.view.Window")
             val deviceAdapterCls = cl.loadClass(DEVICE_ADAPTER_CLASS)
-            val cellConfigCls = cl.loadClass(CELL_CONFIG_CLASS)
-            val refreshGrid = cellConfigCls.getMethod(
+            val refreshGrid = cellInitMethod ?: cl.loadClass(CELL_CONFIG_CLASS).getMethod(
                 "b",
                 Context::class.java,
                 deviceAdapterCls,
@@ -536,7 +773,12 @@ class AppVaultHooks(private val module: XposedInterface) {
                 "onScreenSizeChanged",
                 Int::class.javaPrimitiveType!!,
             )
-            val stateApply = stateManagerField.type.getMethod("e")
+            val stateApply = stateManagerField?.let {
+                runCatching { it.type.getMethod("e") }.getOrNull()
+            }
+            if (stateManagerField == null || stateApply == null) {
+                L.w("event=appvault_pad_rotation_state_method_missing")
+            }
             val onConfig = cls.declaredMethods.firstOrNull {
                 it.name == "onConfigurationChanged" &&
                     it.parameterCount == 1 &&
@@ -547,6 +789,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setId("appvault_pad_orientation")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
+                    HookPrefs.refreshAppVault(module)
                     val adapter = chain.thisObject
                     val config = chain.getArg(0) as? Configuration
                     if (HookPrefs.homeOptimizeEnabled() &&
@@ -595,8 +838,8 @@ class AppVaultHooks(private val module: XposedInterface) {
         refreshGrid: Method,
         onOrientation: Method,
         onSize: Method,
-        stateManagerField: Field,
-        stateApply: Method,
+        stateManagerField: Field?,
+        stateApply: Method?,
         windowField: Field?,
     ) {
         val oldOrientation = padLastOrientation[overlay]
@@ -626,9 +869,11 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 重新应用当前滑出状态：横屏切竖屏时 translation 仍停在旧宽度，
         // 不重算就会整页偏到右侧。
-        runCatching {
-            stateManagerField.get(overlay)?.let { stateApply.invoke(it) }
-        }.onFailure { L.e("event=appvault_pad_rotation_state_failed", it) }
+        if (stateManagerField != null && stateApply != null) {
+            runCatching {
+                stateManagerField.get(overlay)?.let { stateApply.invoke(it) }
+            }.onFailure { L.e("event=appvault_pad_rotation_state_failed", it) }
+        }
 
         runCatching {
             content.requestLayout()
@@ -695,6 +940,8 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        HookPrefs.rebind(module)
+                        activePickers[chain.thisObject] = true
                         val value = sourceField.getInt(chain.thisObject)
                         if (value in 1..3) pickerOpenSource = value
                     }.onFailure { L.e("event=appvault_picker_source_failed", it) }
@@ -709,7 +956,8 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     val result = chain.proceed()
-                    pickerOpenSource = -1
+                    activePickers.remove(chain.thisObject)
+                    if (!isPickerActive()) pickerOpenSource = -1
                     result
                 }
             hooked++
@@ -727,16 +975,28 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        activePickers[chain.thisObject] = true
                         val value = sourceField.getInt(chain.thisObject)
                         if (value in 1..3) pickerOpenSource = value
                     }.onFailure { L.e("event=appvault_picker_filter_source_failed", it) }
                     result
                 }
+            findMethodInHierarchy(cls, "onDestroy")?.let { onDestroy ->
+                module.hook(onDestroy)
+                    .setId("appvault_picker_filter_destroy")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        activePickers.remove(chain.thisObject)
+                        if (!isPickerActive()) pickerOpenSource = -1
+                        result
+                    }
+            }
             hooked++
             L.i("event=appvault_hook_installed target=PickerFilterFragment#onCreate")
         }.onFailure { L.e("event=appvault_picker_filter_source_hook_failed", it) }
 
-        // 更换小部件：openSource!=1 时目标是桌面，换之前把 span 还原成宿主原始值。
+        // 更换小部件：按目标来源还原或放大 span（负一屏恢复 2x2，桌面还原宿主原始值）。
         runCatching {
             val fields = spanFields ?: error("ItemInfo span fields unavailable")
             val cls = cl.loadClass(PICKER_FILTER_FRAGMENT_CLASS)
@@ -748,11 +1008,18 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         val source = findFieldInHierarchy(cls, "mOpenSource")
                             ?.getInt(chain.thisObject) ?: -1
                         val info = chain.getArg(0)
-                        if (HookPrefs.homeOptimizeEnabled() && info != null && source != 1) {
-                            restoreHostSpans(info, fields)
+                        if (HookPrefs.homeOptimizeEnabled() && info != null) {
+                            when (AppVaultLogic.resolveReplaceSpanAction(source)) {
+                                AppVaultLogic.SpanCommitAction.RESTORE_CONFIG_SPAN ->
+                                    restoreSpans(info, fields)
+                                AppVaultLogic.SpanCommitAction.RESTORE_HOST_SPAN ->
+                                    restoreHostSpans(info, fields)
+                                AppVaultLogic.SpanCommitAction.NONE -> Unit
+                            }
                         }
                     }.onFailure { L.e("event=appvault_replace_widget_scope_failed", it) }
                     chain.proceed()
@@ -773,12 +1040,16 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     runCatching {
-                        val dest = chain.getArg(1) as? Int
+                        HookPrefs.refreshAppVault(module)
+                        val dest = chain.getArg(1) as? Int ?: -1
                         val info = chain.getArg(2)
                         if (HookPrefs.homeOptimizeEnabled() && info != null) {
-                            when (dest) {
-                                1 -> restoreSpans(info, fields)
-                                2 -> restoreHostSpans(info, fields)
+                            when (AppVaultLogic.resolveCommitSpanAction(dest)) {
+                                AppVaultLogic.SpanCommitAction.RESTORE_CONFIG_SPAN ->
+                                    restoreSpans(info, fields)
+                                AppVaultLogic.SpanCommitAction.RESTORE_HOST_SPAN ->
+                                    restoreHostSpans(info, fields)
+                                AppVaultLogic.SpanCommitAction.NONE -> Unit
                             }
                         }
                     }.onFailure { L.e("event=appvault_add_widget_scope_failed", it) }
@@ -800,12 +1071,16 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     runCatching {
-                        val dest = chain.getArg(4) as? Int
+                        HookPrefs.refreshAppVault(module)
+                        val dest = chain.getArg(4) as? Int ?: -1
                         val info = chain.getArg(3)
                         if (HookPrefs.homeOptimizeEnabled() && info != null) {
-                            when (dest) {
-                                1 -> restoreSpans(info, fields)
-                                2 -> restoreHostSpans(info, fields)
+                            when (AppVaultLogic.resolveCommitSpanAction(dest)) {
+                                AppVaultLogic.SpanCommitAction.RESTORE_CONFIG_SPAN ->
+                                    restoreSpans(info, fields)
+                                AppVaultLogic.SpanCommitAction.RESTORE_HOST_SPAN ->
+                                    restoreHostSpans(info, fields)
+                                AppVaultLogic.SpanCommitAction.NONE -> Unit
                             }
                         }
                     }.onFailure { L.e("event=appvault_drag_widget_scope_failed", it) }
@@ -837,11 +1112,14 @@ class AppVaultHooks(private val module: XposedInterface) {
             cl.loadClass(DEVICE_UTIL_CLASS).getMethod("B")
         }.getOrNull()
         if (padCheck == null) {
-            L.w("event=appvault_shortcut_entry_pad_check_missing")
-            return false
+            L.w("event=appvault_shortcut_entry_pad_check_missing fallback=smallestScreenWidthDp")
         }
         fun isPad(): Boolean =
-            runCatching { padCheck.invoke(null) as? Boolean ?: false }.getOrDefault(false)
+            if (padCheck != null) {
+                runCatching { padCheck.invoke(null) as? Boolean ?: false }.getOrDefault(false)
+            } else {
+                Resources.getSystem().configuration.smallestScreenWidthDp >= 600
+            }
 
         var hooked = 0
 
@@ -880,6 +1158,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
                             injectShortcutNavItem(
                                 chain.thisObject,
@@ -914,6 +1193,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
                             appendShortcutPage(chain.thisObject, childField, directCtor)
                         }
@@ -937,12 +1217,13 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setId("appvault_shortcut_entry_gap")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
+                    val result = chain.proceed()
                     runCatching {
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
-                            clearShortcutNavItemMargin(chain.args[0])
+                            clearShortcutNavItemMargin(chain.getArg(0))
                         }
                     }.onFailure { L.e("event=appvault_shortcut_entry_gap_failed", it) }
-                    chain.proceed()
+                    result
                 }
             hooked++
             L.i("event=appvault_hook_installed target=PickerNavAdapter")
@@ -960,6 +1241,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setId("appvault_shortcut_service_delivery")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
+                    HookPrefs.refreshAppVault(module)
                     if (HookPrefs.homeShortcutEntryEnabled() && isPad()) true else chain.proceed()
                 }
             hooked++
@@ -994,6 +1276,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .intercept { chain ->
                     val result = chain.proceed()
                     runCatching {
+                        HookPrefs.refreshAppVault(module)
                         if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
                             val info = result.javaClass.getField("info").get(result)
                             if (info != null) {
@@ -1108,17 +1391,26 @@ class AppVaultHooks(private val module: XposedInterface) {
         //    是手机端单列分组（cardType=16 → 38、1002 分组标题），必须占满整行，
         //    否则标题和 4 个快捷入口会被拆到左右两列里交错显示。
         runCatching {
-            val cls = cl.loadClass(PAGING_SPAN_SIZE_LOOKUP_CLASS)
+            val cls = resolvePagingSpanLookupClass(cl)
+                ?: error("PagingSpanSizeLookup class not found")
             val getSpan = cls.declaredMethods.firstOrNull {
-                it.name == "c" && it.parameterCount == 1 &&
+                (it.name == "getSpanSize" || it.name == "c") &&
+                    !Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 1 &&
                     it.parameterTypes[0] == Int::class.javaPrimitiveType &&
                     it.returnType == Int::class.javaPrimitiveType
-            } ?: error("$PAGING_SPAN_SIZE_LOOKUP_CLASS.c(int) not found")
-            val fragmentField = cls.declaredFields.firstOrNull {
+            } ?: cls.declaredMethods.firstOrNull {
+                !Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Int::class.javaPrimitiveType &&
+                    it.returnType == Int::class.javaPrimitiveType
+            } ?: error("${cls.name} getSpanSize(int) not found")
+            val fragmentField = (cls.declaredFields.firstOrNull {
                 it.type.name == PICKER_HOME_FRAGMENT_CLASS
             } ?: cls.declaredFields.firstOrNull {
                 it.type.name == "com.miui.personalassistant.picker.core.page.BasicPagingListFragment"
-            } ?: error("$PAGING_SPAN_SIZE_LOOKUP_CLASS fragment field not found")
+            })?.apply { isAccessible = true }
+                ?: error("${cls.name} fragment field not found")
 
             module.hook(getSpan)
                 .setId("appvault_shortcut_span")
@@ -1129,7 +1421,9 @@ class AppVaultHooks(private val module: XposedInterface) {
                             fragmentField.get(chain.thisObject)
                         }.getOrNull()
                         if (owner != null && owner.javaClass.name == PICKER_SERVICE_DIRECT_FRAGMENT_CLASS) {
-                            return@intercept 2
+                            return@intercept AppVaultLogic.resolveShortcutRowSpan(
+                                resolveGridSpanCount(owner),
+                            )
                         }
                     }
                     chain.proceed()
@@ -1139,6 +1433,55 @@ class AppVaultHooks(private val module: XposedInterface) {
         }.onFailure { L.e("event=appvault_shortcut_span_hook_failed", it) }
 
         return hooked > 0
+    }
+
+    private fun findMethodInHierarchy(cls: Class<*>, name: String): Method? {
+        var c: Class<*>? = cls
+        while (c != null) {
+            runCatching { return c!!.getDeclaredMethod(name) }
+            c = c.superclass
+        }
+        return null
+    }
+
+    private fun resolvePagingSpanLookupClass(cl: ClassLoader): Class<*>? {
+        runCatching { return cl.loadClass(PAGING_SPAN_SIZE_LOOKUP_CLASS) }
+        val baseName = "com.miui.personalassistant.picker.core.page.BasicPagingListFragment"
+        runCatching {
+            val baseCls = cl.loadClass(baseName)
+            val found = baseCls.declaredClasses.firstOrNull {
+                it.superclass?.name?.endsWith("SpanSizeLookup") == true
+            }
+            if (found != null) return found
+        }
+        for (ch in 'a'..'z') {
+            val candidate = runCatching { cl.loadClass("$baseName$$ch") }.getOrNull() ?: continue
+            if (candidate.superclass?.name?.endsWith("SpanSizeLookup") == true) return candidate
+        }
+        return null
+    }
+
+    private fun resolveGridSpanCount(fragment: Any): Int {
+        runCatching {
+            var c: Class<*>? = fragment.javaClass
+            while (c != null && c.name != "java.lang.Object") {
+                for (f in c.declaredFields) {
+                    if (f.type.name.endsWith("RecyclerView")) {
+                        f.isAccessible = true
+                        val rv = f.get(fragment) ?: continue
+                        val lm = rv.javaClass.getMethod("getLayoutManager").invoke(rv) ?: continue
+                        val count = lm.javaClass.getMethod("getSpanCount").invoke(lm) as? Int
+                        if (count != null && count > 0) return count
+                    }
+                }
+                c = c.superclass
+            }
+        }
+        val orientation = runCatching {
+            val ctx = fragment.javaClass.getMethod("getContext").invoke(fragment) as? Context
+            ctx?.resources?.configuration?.orientation
+        }.getOrNull()
+        return if (orientation == Configuration.ORIENTATION_LANDSCAPE) 2 else 1
     }
 
     /** 去掉「快捷功能」条目的 14dp 上边距，让它和「推荐」贴在一起。 */
@@ -1249,18 +1592,9 @@ class AppVaultHooks(private val module: XposedInterface) {
         // 只改平板，手机交给宿主原本的竖屏/横屏比例。
         if (cfg.smallestScreenWidthDp < 600) return
 
-        val displayWidth = runCatching {
-            val m = adapter!!.javaClass.getMethod("getDisplayWidth", Context::class.java)
-            m.invoke(adapter, ctx) as Int
-        }.getOrElse {
-            minOf(ctx.resources.displayMetrics.widthPixels, ctx.resources.displayMetrics.heightPixels)
-        }
-        if (displayWidth <= 0) return
-
-        val ratio = BASE_GRID_WIDTH_RATIO * HookPrefs.homeWidgetZoomPercent() / 100f
-        val contentWidth = (displayWidth * ratio)
-            .roundToInt()
-            .coerceAtLeast(1)
+        val metrics = ctx.resources.displayMetrics
+        val shortEdgePx = minOf(metrics.widthPixels, metrics.heightPixels)
+        val availableWidthPx = metrics.widthPixels
         val edgeId = ctx.resources.getIdentifier(
             "pa_home_content_width_padding_horizontal",
             "dimen",
@@ -1269,13 +1603,20 @@ class AppVaultHooks(private val module: XposedInterface) {
         val edge = if (edgeId != 0) {
             runCatching { ctx.resources.getDimensionPixelSize(edgeId) }.getOrDefault(0)
         } else 0
-        val cell = ((contentWidth - edge * 2) / 4f).roundToInt().coerceAtLeast(1)
+        val spec = AppVaultLogic.computeGridSpec(
+            shortEdgePx = shortEdgePx,
+            availableWidthPx = availableWidthPx,
+            edgePaddingPx = edge,
+            zoomPercent = HookPrefs.homeWidgetZoomPercent(),
+            baseRatio = BASE_GRID_WIDTH_RATIO,
+        ) ?: return
 
-        fields.cellWidth.setInt(null, cell)
-        fields.cellHeight.setInt(null, cell)
-        fields.contentWidth.setInt(null, contentWidth)
+        fields.cellWidth.setInt(null, spec.cellSize)
+        fields.cellHeight.setInt(null, spec.cellSize)
+        fields.contentWidth.setInt(null, spec.contentWidth)
 
-        val applied = "displayWidth=$displayWidth contentWidth=$contentWidth cell=$cell ratio=$ratio " +
+        val applied = "shortEdge=$shortEdgePx avail=$availableWidthPx " +
+            "contentWidth=${spec.contentWidth} cell=${spec.cellSize} ratio=${spec.ratio} " +
             "fields=${fields.cellWidth.name}/${fields.cellHeight.name}/${fields.contentWidth.name} " +
             "actual=${fields.cellWidth.getInt(null)}/${fields.contentWidth.getInt(null)}"
         if (applied != lastApplied) {

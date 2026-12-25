@@ -1,0 +1,167 @@
+package io.github.skyshadowhero.fancypad.hooks
+
+import io.github.skyshadowhero.fancypad.PrefKeys
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/**
+ * Pure, framework-independent layout and policy calculations for [AppVaultHooks].
+ *
+ * Keeping these rules outside Android/Xposed callbacks makes edge cases
+ * (portrait clamping, picker span isolation, phone-width detection, etc.)
+ * straightforward to reason about and unit-test on the JVM.
+ */
+internal object AppVaultLogic {
+
+    const val DEFAULT_BASE_GRID_WIDTH_RATIO = 0.45f
+    const val MAX_GRID_WIDTH_RATIO_OF_AVAILABLE = 0.95f
+    const val MAX_SHEET_WIDTH_RATIO_OF_SCREEN = 0.92f
+    const val DEFAULT_PHONE_SHEET_TOLERANCE_PX = 4
+
+    data class GridSpec(
+        val contentWidth: Int,
+        val cellSize: Int,
+        val ratio: Float,
+    )
+
+    enum class SpanCommitAction {
+        RESTORE_CONFIG_SPAN,
+        RESTORE_HOST_SPAN,
+        NONE,
+    }
+
+    enum class SheetKind {
+        PICKER,
+        EDIT_OR_SETTINGS,
+        OVERLAY_OR_UNKNOWN,
+        OTHER,
+    }
+
+    /**
+     * Compute the 4-column negative-screen grid dimensions from the screen's short edge.
+     *
+     * Using [shortEdgePx] keeps widgets consistent across portrait/landscape rotations
+     * instead of enlarging by ~50% when [availableWidthPx] switches to the long edge.
+     * The resulting [GridSpec.contentWidth] is clamped to 95% of [availableWidthPx] so
+     * high zoom settings never overflow the screen.
+     */
+    fun computeGridSpec(
+        shortEdgePx: Int,
+        availableWidthPx: Int,
+        edgePaddingPx: Int,
+        zoomPercent: Float,
+        baseRatio: Float = DEFAULT_BASE_GRID_WIDTH_RATIO,
+    ): GridSpec? {
+        if (shortEdgePx <= 0 || availableWidthPx <= 0) return null
+        val clampedZoom = zoomPercent.coerceIn(
+            PrefKeys.HOME_WIDGET_ZOOM_MIN,
+            PrefKeys.HOME_WIDGET_ZOOM_MAX,
+        )
+        val ratio = baseRatio * clampedZoom / 100f
+        val maxContentWidth = (availableWidthPx * MAX_GRID_WIDTH_RATIO_OF_AVAILABLE)
+            .roundToInt()
+            .coerceAtLeast(1)
+        val contentWidth = (shortEdgePx * ratio)
+            .roundToInt()
+            .coerceIn(1, maxContentWidth)
+        val safeEdge = edgePaddingPx.coerceAtLeast(0)
+        val cellSize = ((contentWidth - safeEdge * 2) / 4f)
+            .roundToInt()
+            .coerceAtLeast(1)
+        return GridSpec(contentWidth = contentWidth, cellSize = cellSize, ratio = ratio)
+    }
+
+    /**
+     * Decide whether `CardSpanUtil.a` should restore `spanX`/`spanY` immediately on bind.
+     *
+     * Never inflate spans while the widget picker UI is active or when opened from desktop
+     * (`openSource == 2`), otherwise preview cards in the picker overflow their 2-column layout.
+     */
+    fun shouldInflateSpanOnBind(pickerActive: Boolean, pickerOpenSource: Int): Boolean =
+        !pickerActive && pickerOpenSource != 2
+
+    fun resolveCommitSpanAction(destination: Int): SpanCommitAction = when (destination) {
+        1 -> SpanCommitAction.RESTORE_CONFIG_SPAN
+        2 -> SpanCommitAction.RESTORE_HOST_SPAN
+        else -> SpanCommitAction.NONE
+    }
+
+    fun resolveReplaceSpanAction(openSource: Int): SpanCommitAction =
+        if (openSource == 1) {
+            SpanCommitAction.RESTORE_CONFIG_SPAN
+        } else {
+            SpanCommitAction.RESTORE_HOST_SPAN
+        }
+
+    /** CellLayout is 4 columns wide; keep oversized specs (e.g. 8x4) at host value. */
+    fun computeRestoredSpan(configSpanX: Int, configSpanY: Int): Pair<Int, Int>? =
+        if (configSpanX in 1..4 && configSpanY in 1..4) {
+            configSpanX to configSpanY
+        } else {
+            null
+        }
+
+    /**
+     * Classify a host context's owning Activity (if any) for BottomSheet fitting.
+     *
+     * A `null`/blank activity name maps to [SheetKind.OVERLAY_OR_UNKNOWN] because
+     * `AssistantOverlayWindow` uses a Service/ContextThemeWrapper rather than an Activity.
+     */
+    fun classifySheetKind(activityClassName: String?): SheetKind {
+        if (activityClassName.isNullOrBlank()) return SheetKind.OVERLAY_OR_UNKNOWN
+        return when {
+            activityClassName.contains("Picker", ignoreCase = true) -> SheetKind.PICKER
+            activityClassName.contains("Edit", ignoreCase = true) ||
+                activityClassName.contains("Setting", ignoreCase = true) ||
+                activityClassName.contains("Config", ignoreCase = true) ||
+                activityClassName.contains("Assistant", ignoreCase = true) -> SheetKind.EDIT_OR_SETTINGS
+            else -> SheetKind.OTHER
+        }
+    }
+
+    fun shouldWidenSheet(kind: SheetKind): Boolean = kind != SheetKind.OTHER
+
+    /** Never apply `pa_setting_fragment_height` to the widget picker sheet. */
+    fun shouldFitSettingsSheetHeight(kind: SheetKind, pickerActive: Boolean): Boolean =
+        kind == SheetKind.EDIT_OR_SETTINGS ||
+            (kind == SheetKind.OVERLAY_OR_UNKNOWN && !pickerActive)
+
+    fun isPhoneFloatingWidth(
+        currentWidthPx: Int,
+        expectedPhoneWidthPx: Int,
+        tolerancePx: Int = DEFAULT_PHONE_SHEET_TOLERANCE_PX,
+    ): Boolean = currentWidthPx > 0 &&
+        expectedPhoneWidthPx > 0 &&
+        abs(currentWidthPx - expectedPhoneWidthPx) <= tolerancePx
+
+    fun computeSheetWidth(
+        currentWidthPx: Int,
+        targetWidthPx: Int,
+        screenWidthPx: Int,
+    ): Int? {
+        if (targetWidthPx <= 0 || screenWidthPx <= 0) return null
+        val clampedTarget = targetWidthPx.coerceAtMost(
+            (screenWidthPx * MAX_SHEET_WIDTH_RATIO_OF_SCREEN).roundToInt(),
+        )
+        return clampedTarget.takeIf { it > currentWidthPx }
+    }
+
+    fun computeSettingsSheetHeightRatio(
+        currentRatio: Float,
+        contentHeightPx: Int,
+        screenHeightPx: Int,
+    ): Float? {
+        if (contentHeightPx <= 0 || screenHeightPx <= 0) return null
+        val targetRatio = contentHeightPx.toFloat() / screenHeightPx
+        return targetRatio.takeIf { it in 0.1f..0.98f && currentRatio > it }
+    }
+
+    fun computeHalfPreviewSize(origWidth: Int, origHeight: Int): Pair<Int, Int>? {
+        if (origWidth <= 0 || origHeight <= 0) return null
+        val w = (origWidth * 0.5f).roundToInt().coerceAtLeast(1)
+        val h = (origHeight * 0.5f).roundToInt().coerceAtLeast(1)
+        return w to h
+    }
+
+    fun resolveShortcutRowSpan(gridSpanCount: Int): Int = gridSpanCount.coerceAtLeast(1)
+}

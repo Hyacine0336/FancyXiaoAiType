@@ -1,0 +1,175 @@
+package io.github.skyshadowhero.fancypad.hooks
+
+import io.github.skyshadowhero.fancypad.hooks.AppVaultLogic.SheetKind
+import io.github.skyshadowhero.fancypad.hooks.AppVaultLogic.SpanCommitAction
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppVaultLogicTest {
+
+    @Test
+    fun computeGridSpec_defaultMinMaxAndPortraitClamping() {
+        // Default 100% on landscape tablet (shortEdge=1600, available=2560, edgePadding=20)
+        val defaultSpec = AppVaultLogic.computeGridSpec(1600, 2560, 20, 100f)
+        assertNotNull(defaultSpec)
+        assertEquals(0.45f, defaultSpec!!.ratio, 0.0001f)
+        assertEquals(720, defaultSpec.contentWidth)
+        assertEquals(170, defaultSpec.cellSize)
+
+        // Min 50% (clamped below 50%)
+        val minSpec = AppVaultLogic.computeGridSpec(1600, 2560, 20, 20f)
+        assertNotNull(minSpec)
+        assertEquals(0.225f, minSpec!!.ratio, 0.0001f)
+        assertEquals(360, minSpec.contentWidth)
+        assertEquals(80, minSpec.cellSize)
+
+        // Max 200% (clamped above 200%)
+        val maxSpec = AppVaultLogic.computeGridSpec(1600, 2560, 20, 250f)
+        assertNotNull(maxSpec)
+        assertEquals(0.90f, maxSpec!!.ratio, 0.0001f)
+        assertEquals(1440, maxSpec.contentWidth)
+        assertEquals(350, maxSpec.cellSize)
+
+        // Portrait clamping to 95% of available width
+        val clampedSpec = AppVaultLogic.computeGridSpec(1600, 1000, 20, 200f)
+        assertNotNull(clampedSpec)
+        assertEquals(950, clampedSpec!!.contentWidth)
+        assertEquals(228, clampedSpec.cellSize)
+
+        // Zero / negative guards
+        assertNull(AppVaultLogic.computeGridSpec(0, 1000, 20, 100f))
+        assertNull(AppVaultLogic.computeGridSpec(-100, 1000, 20, 100f))
+        assertNull(AppVaultLogic.computeGridSpec(1000, 0, 20, 100f))
+        assertNull(AppVaultLogic.computeGridSpec(1000, -50, 20, 100f))
+    }
+
+    @Test
+    fun shouldInflateSpanOnBind_respectsPickerStateAndOpenSource() {
+        assertFalse(AppVaultLogic.shouldInflateSpanOnBind(pickerActive = true, pickerOpenSource = 0))
+        assertFalse(AppVaultLogic.shouldInflateSpanOnBind(pickerActive = true, pickerOpenSource = 1))
+        assertFalse(AppVaultLogic.shouldInflateSpanOnBind(pickerActive = true, pickerOpenSource = 2))
+        assertFalse(AppVaultLogic.shouldInflateSpanOnBind(pickerActive = false, pickerOpenSource = 2))
+        assertTrue(AppVaultLogic.shouldInflateSpanOnBind(pickerActive = false, pickerOpenSource = 0))
+        assertTrue(AppVaultLogic.shouldInflateSpanOnBind(pickerActive = false, pickerOpenSource = 1))
+    }
+
+    @Test
+    fun resolveCommitSpanAction_mapsDestination() {
+        assertEquals(SpanCommitAction.RESTORE_CONFIG_SPAN, AppVaultLogic.resolveCommitSpanAction(1))
+        assertEquals(SpanCommitAction.RESTORE_HOST_SPAN, AppVaultLogic.resolveCommitSpanAction(2))
+        assertEquals(SpanCommitAction.NONE, AppVaultLogic.resolveCommitSpanAction(0))
+        assertEquals(SpanCommitAction.NONE, AppVaultLogic.resolveCommitSpanAction(99))
+    }
+
+    @Test
+    fun resolveReplaceSpanAction_mapsOpenSource() {
+        assertEquals(SpanCommitAction.RESTORE_CONFIG_SPAN, AppVaultLogic.resolveReplaceSpanAction(1))
+        assertEquals(SpanCommitAction.RESTORE_HOST_SPAN, AppVaultLogic.resolveReplaceSpanAction(0))
+        assertEquals(SpanCommitAction.RESTORE_HOST_SPAN, AppVaultLogic.resolveReplaceSpanAction(2))
+    }
+
+    @Test
+    fun computeRestoredSpan_validatesRange() {
+        assertEquals(1 to 1, AppVaultLogic.computeRestoredSpan(1, 1))
+        assertEquals(4 to 4, AppVaultLogic.computeRestoredSpan(4, 4))
+        assertEquals(2 to 3, AppVaultLogic.computeRestoredSpan(2, 3))
+        assertNull(AppVaultLogic.computeRestoredSpan(8, 4))
+        assertNull(AppVaultLogic.computeRestoredSpan(4, 5))
+        assertNull(AppVaultLogic.computeRestoredSpan(0, 2))
+        assertNull(AppVaultLogic.computeRestoredSpan(2, 0))
+        assertNull(AppVaultLogic.computeRestoredSpan(-1, 2))
+    }
+
+    @Test
+    fun classifySheetKind_classifiesActivities() {
+        assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(null))
+        assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(""))
+        assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind("   "))
+        assertEquals(SheetKind.PICKER, AppVaultLogic.classifySheetKind("com.miui.personalassistant.PickerHomeActivity"))
+        assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.EditAppWidgetActivity"))
+        assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.SettingActivity"))
+        assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.ConfigActivity"))
+        assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.AssistantActivity"))
+        assertEquals(SheetKind.OTHER, AppVaultLogic.classifySheetKind("com.example.MainActivity"))
+    }
+
+    @Test
+    fun shouldWidenSheet_falseOnlyForOther() {
+        assertTrue(AppVaultLogic.shouldWidenSheet(SheetKind.PICKER))
+        assertTrue(AppVaultLogic.shouldWidenSheet(SheetKind.EDIT_OR_SETTINGS))
+        assertTrue(AppVaultLogic.shouldWidenSheet(SheetKind.OVERLAY_OR_UNKNOWN))
+        assertFalse(AppVaultLogic.shouldWidenSheet(SheetKind.OTHER))
+    }
+
+    @Test
+    fun shouldFitSettingsSheetHeight_respectsKindAndPickerActive() {
+        assertFalse(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.PICKER, pickerActive = false))
+        assertFalse(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.PICKER, pickerActive = true))
+        assertTrue(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.EDIT_OR_SETTINGS, pickerActive = false))
+        assertTrue(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.EDIT_OR_SETTINGS, pickerActive = true))
+        assertTrue(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.OVERLAY_OR_UNKNOWN, pickerActive = false))
+        assertFalse(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.OVERLAY_OR_UNKNOWN, pickerActive = true))
+        assertFalse(AppVaultLogic.shouldFitSettingsSheetHeight(SheetKind.OTHER, pickerActive = false))
+    }
+
+    @Test
+    fun isPhoneFloatingWidth_checksToleranceAndPositivity() {
+        assertTrue(AppVaultLogic.isPhoneFloatingWidth(1000, 1000))
+        assertTrue(AppVaultLogic.isPhoneFloatingWidth(1004, 1000))
+        assertTrue(AppVaultLogic.isPhoneFloatingWidth(996, 1000))
+        assertFalse(AppVaultLogic.isPhoneFloatingWidth(1005, 1000))
+        assertFalse(AppVaultLogic.isPhoneFloatingWidth(0, 1000))
+        assertFalse(AppVaultLogic.isPhoneFloatingWidth(1000, 0))
+    }
+
+    @Test
+    fun computeSheetWidth_clampsToMaxAndReturnsNullWhenWider() {
+        assertEquals(800, AppVaultLogic.computeSheetWidth(currentWidthPx = 400, targetWidthPx = 800, screenWidthPx = 1000))
+        // Clamped to 92% of 1000 = 920
+        assertEquals(920, AppVaultLogic.computeSheetWidth(currentWidthPx = 400, targetWidthPx = 1200, screenWidthPx = 1000))
+        // Already wider than target
+        assertNull(AppVaultLogic.computeSheetWidth(currentWidthPx = 920, targetWidthPx = 1200, screenWidthPx = 1000))
+        assertNull(AppVaultLogic.computeSheetWidth(currentWidthPx = 850, targetWidthPx = 800, screenWidthPx = 1000))
+        // Invalid inputs
+        assertNull(AppVaultLogic.computeSheetWidth(currentWidthPx = 400, targetWidthPx = 0, screenWidthPx = 1000))
+        assertNull(AppVaultLogic.computeSheetWidth(currentWidthPx = 400, targetWidthPx = 800, screenWidthPx = 0))
+    }
+
+    @Test
+    fun computeSettingsSheetHeightRatio_returnsSmallerValidRatio() {
+        val ratio = AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.9f, contentHeightPx = 600, screenHeightPx = 1000)
+        assertNotNull(ratio)
+        assertEquals(0.6f, ratio!!, 0.0001f)
+
+        // currentRatio <= target
+        assertNull(AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.5f, contentHeightPx = 600, screenHeightPx = 1000))
+        assertNull(AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.6f, contentHeightPx = 600, screenHeightPx = 1000))
+        // Out of 0.1..0.98 range
+        assertNull(AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.9f, contentHeightPx = 50, screenHeightPx = 1000))
+        assertNull(AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.99f, contentHeightPx = 990, screenHeightPx = 1000))
+        // Invalid inputs
+        assertNull(AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.9f, contentHeightPx = 0, screenHeightPx = 1000))
+        assertNull(AppVaultLogic.computeSettingsSheetHeightRatio(currentRatio = 0.9f, contentHeightPx = 600, screenHeightPx = 0))
+    }
+
+    @Test
+    fun computeHalfPreviewSize_roundsAndGuardsInvalid() {
+        assertEquals(50 to 100, AppVaultLogic.computeHalfPreviewSize(100, 200))
+        assertEquals(51 to 1, AppVaultLogic.computeHalfPreviewSize(101, 1))
+        assertNull(AppVaultLogic.computeHalfPreviewSize(0, 100))
+        assertNull(AppVaultLogic.computeHalfPreviewSize(100, 0))
+        assertNull(AppVaultLogic.computeHalfPreviewSize(-10, 100))
+    }
+
+    @Test
+    fun resolveShortcutRowSpan_clampsToAtLeastOne() {
+        assertEquals(1, AppVaultLogic.resolveShortcutRowSpan(1))
+        assertEquals(2, AppVaultLogic.resolveShortcutRowSpan(2))
+        assertEquals(1, AppVaultLogic.resolveShortcutRowSpan(0))
+        assertEquals(1, AppVaultLogic.resolveShortcutRowSpan(-3))
+    }
+}
