@@ -28,13 +28,19 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install required SDK components
         run: |
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager "platforms;android-37.2" "ndk;28.2.13676358" "cmake;4.1.2"
+          SDK_MANAGER="$(command -v sdkmanager || true)"
+          if [[ -z "${SDK_MANAGER}" ]]; then
+            SDK_MANAGER="$(find "${ANDROID_HOME}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n1 || true)"
+          fi
+          if [[ -z "${SDK_MANAGER}" ]]; then
+            echo "sdkmanager not found under ${ANDROID_HOME}/cmdline-tools"
+            exit 1
+          fi
+          echo "Using sdkmanager: ${SDK_MANAGER}"
+          yes | "${SDK_MANAGER}" --licenses >/dev/null 2>&1 || true
+          "${SDK_MANAGER}" "platforms;android-37.2" "ndk;28.2.13676358" "cmake;4.1.2"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
