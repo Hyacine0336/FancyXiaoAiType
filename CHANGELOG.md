@@ -1,13 +1,17 @@
 # 更新日志 / Changelog
 
-All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are documented in this file.
+All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are documented in this file.  
 本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+- Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
+- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Cyrene`；APK `versionCode` 保持单调递增（当前为 `10033`），以便直接覆盖更新。
 
 ---
 
-## [1.3.3-Cyrene] - 2026-12-25
+## [1.3.1-Cyrene] - 2026-12-25
+
+> Based on upstream `1.3.0` (`versionCode = 10033`).  
+> 基于上游 `1.3.0` 版本（`versionCode = 10033`）。
 
 ### 中文
 
@@ -17,9 +21,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - 将智能助理网络请求中的 `terminal` 重写为 `"phone"`，并在 `DisplayCardConverterManager` 对无 `gridId` 或被过滤为空的手机端卡片回退至 `DefaultDisplayTransformer`；
   - 在平板双列网格中让 `viewType == 1002` 的分组标题占满整行；
   - 说明：免费及已购买的手机 MAML 小部件可直接添加到平板桌面；新购买流程仍取决于平板端主题商店是否提供 `BuyWidget` 页面。
+- **工程化与自动化发布**：
+  - 抽离 `AppVaultLogic` 纯逻辑并补充 JVM 单元测试（`AppVaultLogicTest`、`PrefKeysContractTest`）；
+  - 新增 GitHub Actions 远端编译与 Release 发布工作流（`.github/workflows/release.yml`），自动运行单测、编译 Release APK 并从 `CHANGELOG.md` 提取中英文更新日志。
+
+#### 优化与变更 (Changed)
+- **重构 `AppVaultHooks`**：增加选择器活跃状态跟踪与 span 隔离、基于短边比例的网格计算、幂等半高预览调整以及 Hook 安装汇总日志。
+- **适配个人助理 `25.41.97.00` 混淆变更**：补充 `CardSpanUtil`（`picker.util.g`）、`DragStackController`（`homepage.cell.drag.x`）、`MamlEditFragment`（`F(String)`）与 `BottomSheetBehavior` 宽高字段动态解析。
 
 #### 修复 (Fixed)
-- **智能助理添加小部件界面**：修复平板 `sw679dp+` 资源桶下左侧搜索栏 `topMargin` 仅 `4dp` 导致过于靠上的问题，改为与右侧标题栏垂直居中对齐（约 `19.6dp`）。
+- **平板小部件选择器错位与放大**：
+  - 通过 `Activity.attachBaseContext` 与 `onConfigurationChanged` 将落入 `sw845dp` 等非平板资源桶的平板 `smallestScreenWidthDp`（如 `sw854dp`）规范化至 `sw761dp`；
+  - 夹紧 `DensityScaleUtil#b(float)` 的缩放系数，防止选择器内容超出物理屏幕；
+  - 修复平板 `sw679dp+` 资源桶下左侧搜索栏 `topMargin` 仅 `4dp` 导致过于靠上的问题，改为与右侧标题栏垂直居中对齐（约 `19.6dp`）。
+- **负一屏设置项门控与同步**：统一 `HookPrefs` 中 `home*` 偏好的总开关门控，修复 `RemoteConfig` 服务绑定重放写入队列的 Bug，修正 `DesktopPage` 与 `HomePage` 状态同步。
 - **平行视界分栏 (`EmbeddingRatioHooks`)**：修复 `Math.clamp(max, min, pos)` 参数顺序写反的问题，防止分隔线拖至下限以下时触发 `IllegalArgumentException` 崩溃。
 - **文件管理器 (`FileManagerHooks`)**：
   - 修复 `itemViewAt` 反射调用不存在的 `getItemView()` 的问题，改为读取 `ViewHolder.itemView` 字段以恢复 Shift 区间多选；
@@ -55,9 +70,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Rewrites `terminal` to `"phone"` in `CommonParamsUtil` and falls back to `DefaultDisplayTransformer` in `DisplayCardConverterManager` for phone-format cards without a `gridId` or filtered to an empty grid result;
   - Makes section headers (`viewType == 1002`) span the full row in the 2-column tablet picker grid;
   - Note: Free and already-purchased phone MAML widgets can be added directly to the tablet desktop; initiating new purchases still requires phone ThemeManager if tablet ThemeManager lacks `BuyWidget`.
+- **Testing & Automated Release Pipeline**:
+  - Extracted pure JVM logic (`AppVaultLogic`) with unit tests (`AppVaultLogicTest`, `PrefKeysContractTest`);
+  - Added GitHub Actions workflow (`.github/workflows/release.yml`) to run unit tests, build the release APK, and publish GitHub Releases with bilingual notes extracted from `CHANGELOG.md`.
+
+#### Changed
+- **Refactored `AppVaultHooks`**: Added active picker tracking with span isolation, short-edge grid calculation, idempotent half-preview resizing, and diagnostic install summary logs.
+- **Personal Assistant `25.41.97.00` Compatibility**: Added version-resilient resolution for renamed obfuscated targets (`CardSpanUtil`, `DragStackController`, `MamlEditFragment`, and `BottomSheetBehavior`).
 
 #### Fixed
-- **Personal Assistant Widget Picker**: Fixed the left navigation search bar sitting too high near the top-left corner in `sw679dp+` buckets (`topMargin = 4dp`), aligning it vertically with the right-pane action bar (`~19.6dp`).
+- **Tablet Widget Picker Misalignment & Overscaling**:
+  - Normalized tablet `smallestScreenWidthDp` hole buckets (such as `sw854dp` falling into `sw845dp`) to `sw761dp` in `Activity.attachBaseContext` and `onConfigurationChanged`;
+  - Clamped `DensityScaleUtil#b(float)` scale factor so picker layouts stay within physical screen bounds;
+  - Fixed the left navigation search bar sitting too high near the top-left corner in `sw679dp+` buckets (`topMargin = 4dp`), aligning it vertically with the right-pane action bar (`~19.6dp`).
+- **Negative Screen Pref Gating & Sync**: Gated all `home*` getters in `HookPrefs` under `homeUnlockEnabled`, fixed `RemoteConfig` pending-write replay on bind, and synced `DesktopPage` / `HomePage` scope state.
 - **Parallel Split Ratio (`EmbeddingRatioHooks`)**: Fixed inverted `Math.clamp(max, min, pos)` arguments to prevent `IllegalArgumentException` when dragging the divider below minimum.
 - **File Manager (`FileManagerHooks`)**:
   - Fixed `itemViewAt` calling nonexistent `getItemView()`, reading `ViewHolder.itemView` instead to restore Shift range selection;
@@ -84,31 +110,3 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - Fixed `0dp` values for `gapLand`, `gapPort`, and `cornerDp` reverting to defaults on reload;
   - Set `uiState.loaded` / `cursorState.bound` to `true` only after prefs actually load;
   - Corrected `HomePage` `AppScope` status/process matching (`Caption`, `Ime`, `Parallel`, `AppMenu`) and gated `AppShell` oversized dimension warnings under `virtualKbEnabled`.
-
----
-
-## [1.3.2-Cyrene] - 2026-12-25
-
-### 中文
-- **修复**：平板 `sw854dp`（如 `2136x3200 @ 400dpi`）落入小米非平板资源桶 `sw845dp` 导致添加小部件界面宽度收缩至 `392dp` 且缩放异常的问题，通过 `Activity.attachBaseContext` 与 `onConfigurationChanged` 将 `smallestScreenWidthDp` 规范化至 `sw761dp`。
-- **修复**：夹紧 `DensityScaleUtil#b(float)` 的缩放系数，防止选择器内容超出物理屏幕。
-- **适配**：兼容个人助理 `25.41.97.00` 混淆变更，补充 `CardSpanUtil`（`picker.util.g`）、`DragStackController`（`homepage.cell.drag.x`）、`MamlEditFragment`（`F(String)`）与 `BottomSheetBehavior` 宽高字段动态解析。
-
-### English
-- **Fixed**: Normalized tablet `smallestScreenWidthDp` hole buckets (such as `sw854dp` falling into `sw845dp`) to `sw761dp` in `Activity.attachBaseContext` and `onConfigurationChanged`, eliminating widget picker misalignment and overscaling.
-- **Fixed**: Clamped `DensityScaleUtil#b(float)` scale factor so picker layouts stay within physical screen bounds.
-- **Changed**: Added version-resilient resolution for Personal Assistant `25.41.97.00` renamed targets (`CardSpanUtil`, `DragStackController`, `MamlEditFragment`, and `BottomSheetBehavior`).
-
----
-
-## [1.3.1-Cyrene] - 2026-12-25
-
-### 中文
-- **修复**：统一 `HookPrefs` 中 `home*` 偏好的总开关门控，修复 `RemoteConfig` 服务绑定重放写入队列的 Bug，修正 `DesktopPage` 与 `HomePage` 状态同步。
-- **优化**：重构 `AppVaultHooks`（选择器活跃状态与 span 隔离、短边网格计算、幂等半高预览、安装汇总日志），抽离 `AppVaultLogic` 并补充 JVM 单元测试。
-- **新增**：添加 GitHub Actions 远端构建与 Release 自动发布工作流（`.github/workflows/release.yml`）。
-
-### English
-- **Fixed**: Gated all `home*` getters in `HookPrefs` under `homeUnlockEnabled`, fixed `RemoteConfig` pending-write replay on bind, and synced `DesktopPage` / `HomePage` scope state.
-- **Changed**: Refactored `AppVaultHooks` with picker span isolation, short-edge grid calculation, idempotent half-preview resizing, and diagnostic install summary; extracted `AppVaultLogic` with JVM unit tests.
-- **Added**: Added automated GitHub Actions build and Release workflow (`.github/workflows/release.yml`).
