@@ -172,4 +172,54 @@ class AppVaultLogicTest {
         assertEquals(1, AppVaultLogic.resolveShortcutRowSpan(0))
         assertEquals(1, AppVaultLogic.resolveShortcutRowSpan(-3))
     }
+
+    @Test
+    fun normalizeTabletSmallestWidthDp_mapsHoleBucketsToCanonicalTablet() {
+        // Violin tablet trapped in sw845dp
+        assertEquals(761, AppVaultLogic.normalizeTabletSmallestWidthDp(854))
+
+        // Hole bucket boundaries
+        for (swDp in listOf(600, 678, 696, 710, 741, 760, 845, 887, 926, 999)) {
+            assertEquals("Expected $swDp -> 761", 761, AppVaultLogic.normalizeTabletSmallestWidthDp(swDp))
+        }
+
+        // Valid tablet buckets -> null
+        for (swDp in listOf(679, 711, 761, 888, 1000)) {
+            assertNull("Expected $swDp -> null", AppVaultLogic.normalizeTabletSmallestWidthDp(swDp))
+        }
+
+        // Phones (< 600dp) -> null
+        for (swDp in listOf(392, 411, 599)) {
+            assertNull("Expected $swDp -> null", AppVaultLogic.normalizeTabletSmallestWidthDp(swDp))
+        }
+    }
+
+    @Test
+    fun clampPickerDensityScale_clampsToPhysicalScreenAndGuardsInvalid() {
+        // Violin 2136x3200 @ 2.5f: maxLand = 3200 / (2.5 * 1150) ≈ 1.11304f
+        val expectedMax = 3200f / (2.5f * 1150f)
+        assertEquals(
+            expectedMax,
+            AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, 2136, 3200),
+            0.0001f,
+        )
+        assertEquals(
+            1.069f,
+            AppVaultLogic.clampPickerDensityScale(1.069f, 2.5f, 2136, 3200),
+            0.0001f,
+        )
+        assertEquals(
+            1.0f,
+            AppVaultLogic.clampPickerDensityScale(1.0f, 2.5f, 2136, 3200),
+            0.0001f,
+        )
+
+        // Zero / negative density or edges -> returns original scaleFactor
+        assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 0f, 2136, 3200), 0.0001f)
+        assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, -2.5f, 2136, 3200), 0.0001f)
+        assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, 0, 3200), 0.0001f)
+        assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, -2136, 3200), 0.0001f)
+        assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, 2136, 0), 0.0001f)
+        assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, 2136, -3200), 0.0001f)
+    }
 }

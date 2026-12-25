@@ -17,6 +17,9 @@ internal object AppVaultLogic {
     const val MAX_GRID_WIDTH_RATIO_OF_AVAILABLE = 0.95f
     const val MAX_SHEET_WIDTH_RATIO_OF_SCREEN = 0.92f
     const val DEFAULT_PHONE_SHEET_TOLERANCE_PX = 4
+    const val CANONICAL_TABLET_SW_DP = 761
+    const val PICKER_LAND_DESIGN_WIDTH_DP = 1150f
+    const val PICKER_PORT_DESIGN_WIDTH_DP = 725f
 
     data class GridSpec(
         val contentWidth: Int,
@@ -164,4 +167,42 @@ internal object AppVaultLogic {
     }
 
     fun resolveShortcutRowSpan(gridSpanCount: Int): Int = gridSpanCount.coerceAtLeast(1)
+
+    /**
+     * Map non-tablet "hole" smallestScreenWidthDp buckets (such as `sw845dp`, which
+     * traps `sw854dp` tablets like 2136x3200@400dpi) back to the canonical tablet
+     * resource bucket (`sw761dp`). Returns null when already in a valid tablet bucket
+     * or on a phone (`< 600dp`).
+     */
+    fun normalizeTabletSmallestWidthDp(swDp: Int): Int? {
+        if (swDp < 600) return null
+        return when (swDp) {
+            in 600..678,
+            in 696..710,
+            in 741..760,
+            in 845..887,
+            in 926..999,
+            -> CANONICAL_TABLET_SW_DP
+            else -> null
+        }
+    }
+
+    /**
+     * Clamp `pa_picker_density_scale` so the picker's tablet layout width
+     * (`1150dp` land / `725dp` port) fits inside the physical screen.
+     */
+    fun clampPickerDensityScale(
+        scaleFactor: Float,
+        systemDensity: Float,
+        shortEdgePx: Int,
+        longEdgePx: Int,
+    ): Float {
+        if (scaleFactor <= 1.0f || systemDensity <= 0f || shortEdgePx <= 0 || longEdgePx <= 0) {
+            return scaleFactor
+        }
+        val maxLand = longEdgePx / (systemDensity * PICKER_LAND_DESIGN_WIDTH_DP)
+        val maxPort = shortEdgePx / (systemDensity * PICKER_PORT_DESIGN_WIDTH_DP)
+        val maxSafe = minOf(maxLand, maxPort).coerceAtLeast(0.75f)
+        return scaleFactor.coerceAtMost(maxSafe)
+    }
 }

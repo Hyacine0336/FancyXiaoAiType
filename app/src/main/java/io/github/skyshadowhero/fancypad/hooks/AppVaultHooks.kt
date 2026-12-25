@@ -237,10 +237,8 @@ class AppVaultHooks(private val module: XposedInterface) {
                 itemCls.getField("configSpanY"),
             )
             spanFields = fields
-            val spanCls = cl.loadClass(CARD_SPAN_CLASS)
-            val setSpan = spanCls.declaredMethods.firstOrNull {
-                it.name == "a" && Modifier.isStatic(it.modifiers) && it.parameterCount == 2
-            } ?: error("CardSpanUtil.a(ItemInfo, int) not found")
+            val setSpan = resolveCardSpanMethod(cl, itemCls)
+                ?: error("CardSpanUtil.a(ItemInfo, int) not found")
             module.hook(setSpan)
                 .setId("appvault_card_span")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -312,7 +310,8 @@ class AppVaultHooks(private val module: XposedInterface) {
         // 4) 平板默认禁用拖拽堆叠：DragStackController 的 c=false。开关打开时把它
         //    改回 true，让拖到同类小部件上时可以创建/加入堆叠。
         runCatching {
-            val dragCls = cl.loadClass(DRAG_STACK_CLASS)
+            val dragCls = resolveDragStackClass(cl)
+                ?: error("DragStackController class not found")
             val enabled = dragCls.getDeclaredField("c").apply { isAccessible = true }
             val ctor = dragCls.getDeclaredConstructor()
             module.hook(ctor)
@@ -360,7 +359,7 @@ class AppVaultHooks(private val module: XposedInterface) {
         val mamlPreviewOk = hookPreviewResize(
             cl,
             MAML_EDIT_FRAGMENT_CLASS,
-            findMethod(cl, MAML_EDIT_FRAGMENT_CLASS, "D", String::class.java),
+            resolveMamlPreviewMethod(cl),
             "appvault_preview_maml",
         )
         if (mamlPreviewOk) markInstalled("MamlEditPreview") else markFailed("MamlEditPreview")
@@ -378,6 +377,13 @@ class AppVaultHooks(private val module: XposedInterface) {
         //    创建内容页，平板的小部件选择器里因此完全没有这一项。开关打开时补回来，
         //    放在「推荐」下面。
         if (hookShortcutEntry(cl)) markInstalled("ShortcutEntry") else markFailed("ShortcutEntry")
+
+        // 10) 修复平板 sw854dp 落入 sw845dp 非平板资源桶导致选择器宽度变成 392dp、
+        //     density 被放大 1.25 倍的问题：重写 Activity smallestScreenWidthDp 到 sw761dp。
+        if (hookPickerTabletBucket(cl)) markInstalled("PickerTabletBucket") else markFailed("PickerTabletBucket")
+
+        // 11) 夹紧 DensityScaleUtil.b(float) 的放大系数，避免选择器内容超出屏幕。
+        if (hookPickerDensityScale(cl)) markInstalled("PickerDensityScale") else markFailed("PickerDensityScale")
 
         if (ok > 0) installed = true
         L.i(
@@ -540,19 +546,17 @@ class AppVaultHooks(private val module: XposedInterface) {
             (392f * res.displayMetrics.density).roundToInt()
         }
 
-        val widthField = resolveFloatingWidthField(self, expectedPhoneWidth)
-        if (widthField != null) {
+        val widthFields = resolveFloatingWidthFields(self, expectedPhoneWidth)
+        for (widthField in widthFields) {
             val currentWidth = widthField.getInt(self)
-            if (AppVaultLogic.isPhoneFloatingWidth(currentWidth, expectedPhoneWidth)) {
-                val newWidth = AppVaultLogic.computeSheetWidth(
-                    currentWidthPx = currentWidth,
-                    targetWidthPx = targetWidth,
-                    screenWidthPx = screenWidth,
-                )
-                if (newWidth != null) {
-                    widthField.setInt(self, newWidth)
-                    L.i("event=appvault_sheet_width kind=$sheetKind field=${widthField.name} width=$newWidth")
-                }
+            val newWidth = AppVaultLogic.computeSheetWidth(
+                currentWidthPx = currentWidth,
+                targetWidthPx = targetWidth,
+                screenWidthPx = screenWidth,
+            )
+            if (newWidth != null) {
+                widthField.setInt(self, newWidth)
+                L.i("event=appvault_sheet_width kind=$sheetKind field=${widthField.name} width=$newWidth")
             }
         }
 
@@ -590,48 +594,243 @@ class AppVaultHooks(private val module: XposedInterface) {
         L.i("event=appvault_sheet_height kind=$sheetKind ratio=$targetRatio")
     }
 
-    private fun resolveFloatingWidthField(self: Any, expectedPhoneWidth: Int): Field? {
-        floatingWidthField?.let { cached ->
-            val matches = runCatching {
-                AppVaultLogic.isPhoneFloatingWidth(cached.getInt(self), expectedPhoneWidth)
-            }.getOrDefault(false)
-            if (matches) return cached
-        }
-        val byName = findFieldInHierarchy(self.javaClass, "e0")
-        if (byName != null && byName.type == Int::class.javaPrimitiveType) {
-            val matches = runCatching {
-                AppVaultLogic.isPhoneFloatingWidth(byName.getInt(self), expectedPhoneWidth)
-            }.getOrDefault(false)
-            if (matches) {
-                floatingWidthField = byName
-                return byName
-            }
-        }
+    private fun resolveFloatingWidthFields(self: Any, expectedPhoneWidth: Int): List<Field> {
+        val result = mutableListOf<Field>()
         var c: Class<*>? = self.javaClass
         while (c != null && c.name != "java.lang.Object") {
-            val match = c.declaredFields.firstOrNull { f ->
-                !Modifier.isStatic(f.modifiers) &&
-                    f.type == Int::class.javaPrimitiveType &&
-                    runCatching {
+            for (f in c.declaredFields) {
+                if (!Modifier.isStatic(f.modifiers) && f.type == Int::class.javaPrimitiveType) {
+                    val matches = runCatching {
                         f.isAccessible = true
                         AppVaultLogic.isPhoneFloatingWidth(f.getInt(self), expectedPhoneWidth)
                     }.getOrDefault(false)
+                    if (matches) result.add(f)
+                }
             }
-            if (match != null) {
-                floatingWidthField = match
-                return match
+            c = c.superclass
+        }
+        return result
+    }
+
+    private fun resolveHeightRatioField(cls: Class<*>): Field? {
+        heightRatioField?.let { return it }
+        val f = findFieldInHierarchy(cls, "j0")
+            ?: findFieldInHierarchy(cls, "g0")
+            ?: return null
+        if (f.type != Float::class.javaPrimitiveType) return null
+        heightRatioField = f
+        return f
+    }
+
+    private fun resolveCardSpanMethod(cl: ClassLoader, itemCls: Class<*>): Method? {
+        val pkg = "com.miui.personalassistant.picker.util."
+        val candidates = (listOf("g", "f") + ('a'..'z').map { it.toString() }).distinct()
+        for (suffix in candidates) {
+            val cls = runCatching { cl.loadClass("$pkg$suffix") }.getOrNull() ?: continue
+            val m = cls.declaredMethods.firstOrNull {
+                it.name == "a" && Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == itemCls &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType
+            } ?: continue
+            return m
+        }
+        return null
+    }
+
+    private fun resolveDragStackClass(cl: ClassLoader): Class<*>? {
+        val pkg = "com.miui.personalassistant.homepage.cell.drag."
+        val candidates = (listOf("x", "v") + ('a'..'z').map { it.toString() }).distinct()
+        for (suffix in candidates) {
+            val cls = runCatching { cl.loadClass("$pkg$suffix") }.getOrNull() ?: continue
+            val hasNoArgCtor = runCatching { cls.getDeclaredConstructor() }.isSuccess
+            if (!hasNoArgCtor) continue
+            val instFields = cls.declaredFields.filter { !Modifier.isStatic(it.modifiers) }
+            if (instFields.size != 3) continue
+            val fieldA = instFields.firstOrNull { it.name == "a" && it.type == Boolean::class.javaPrimitiveType }
+            val fieldC = instFields.firstOrNull {
+                it.name == "c" && it.type == Boolean::class.javaPrimitiveType && Modifier.isFinal(it.modifiers)
             }
+            val objFields = instFields.count { !it.type.isPrimitive }
+            if (fieldA != null && fieldC != null && objFields == 1) {
+                return cls
+            }
+        }
+        return null
+    }
+
+    private fun resolveMamlPreviewMethod(cl: ClassLoader): Method? {
+        val cls = runCatching { cl.loadClass(MAML_EDIT_FRAGMENT_CLASS) }.getOrNull() ?: return null
+        return cls.declaredMethods.firstOrNull {
+            (it.name == "F" || it.name == "D") &&
+                !Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 1 &&
+                it.parameterTypes[0] == String::class.java &&
+                it.returnType == Void.TYPE
+        } ?: cls.declaredMethods.firstOrNull {
+            !Modifier.isStatic(it.modifiers) &&
+                it.parameterCount == 1 &&
+                it.parameterTypes[0] == String::class.java &&
+                it.returnType == Void.TYPE
+        }
+    }
+
+    private fun findMethodWithParam(cls: Class<*>, name: String, param: Class<*>): Method? {
+        var c: Class<*>? = cls
+        while (c != null) {
+            runCatching { return c!!.getDeclaredMethod(name, param).apply { isAccessible = true } }
             c = c.superclass
         }
         return null
     }
 
-    private fun resolveHeightRatioField(cls: Class<*>): Field? {
-        heightRatioField?.let { return it }
-        val f = findFieldInHierarchy(cls, "g0") ?: return null
-        if (f.type != Float::class.javaPrimitiveType) return null
-        heightRatioField = f
-        return f
+    private fun hookPickerTabletBucket(cl: ClassLoader): Boolean {
+        var hooked = 0
+
+        runCatching {
+            val attach = findMethodWithParam(
+                Activity::class.java,
+                "attachBaseContext",
+                Context::class.java,
+            ) ?: error("Activity.attachBaseContext not found")
+            module.hook(attach)
+                .setId("appvault_picker_sw_bucket")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    val result = chain.proceed()
+                    runCatching {
+                        val activity = chain.thisObject as? Activity ?: return@runCatching
+                        val clsName = activity.javaClass.name
+                        if (!clsName.startsWith("com.miui.personalassistant.")) return@runCatching
+                        val isTarget = clsName == PICKER_HOME_ACTIVITY_CLASS ||
+                            clsName.contains("Picker", ignoreCase = true) ||
+                            clsName.contains("Edit", ignoreCase = true)
+                        if (!isTarget) return@runCatching
+                        HookPrefs.rebind(module)
+                        if (!HookPrefs.homeAssistantLayoutFit()) return@runCatching
+                        val newBase = chain.getArg(0) as? Context ?: return@runCatching
+                        val sw = newBase.resources.configuration.smallestScreenWidthDp
+                        val targetSw = AppVaultLogic.normalizeTabletSmallestWidthDp(sw) ?: return@runCatching
+                        if (targetSw != sw) {
+                            val override = Configuration().apply { smallestScreenWidthDp = targetSw }
+                            runCatching {
+                                activity.applyOverrideConfiguration(override)
+                            }.onFailure {
+                                val f = findFieldInHierarchy(activity.javaClass, "mOverrideConfiguration")
+                                val existing = f?.get(activity) as? Configuration
+                                if (existing != null) {
+                                    existing.smallestScreenWidthDp = targetSw
+                                }
+                            }
+                            L.i("event=appvault_picker_sw_override activity=${activity.javaClass.simpleName} sw=$sw->$targetSw")
+                        }
+                    }.onFailure { L.e("event=appvault_picker_sw_override_failed", it) }
+                    result
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=Activity#attachBaseContext")
+        }.onFailure { L.e("event=appvault_picker_sw_bucket_hook_failed", it) }
+
+        runCatching {
+            val cls = cl.loadClass(PICKER_HOME_ACTIVITY_CLASS)
+            val onConfig = cls.declaredMethods.firstOrNull {
+                it.name == "onConfigurationChanged" &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Configuration::class.java
+            } ?: error("PickerHomeActivity.onConfigurationChanged not found")
+            module.hook(onConfig)
+                .setId("appvault_picker_config_sw")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        HookPrefs.refreshAppVault(module)
+                        if (HookPrefs.homeAssistantLayoutFit()) {
+                            val newConfig = chain.getArg(0) as? Configuration
+                            if (newConfig != null) {
+                                val targetSw = AppVaultLogic.normalizeTabletSmallestWidthDp(
+                                    newConfig.smallestScreenWidthDp,
+                                )
+                                if (targetSw != null && targetSw != newConfig.smallestScreenWidthDp) {
+                                    newConfig.smallestScreenWidthDp = targetSw
+                                }
+                                (chain.thisObject as? Activity)?.resources?.configuration?.let { cur ->
+                                    val curTarget = AppVaultLogic.normalizeTabletSmallestWidthDp(
+                                        cur.smallestScreenWidthDp,
+                                    )
+                                    if (curTarget != null && curTarget != cur.smallestScreenWidthDp) {
+                                        cur.smallestScreenWidthDp = curTarget
+                                    }
+                                }
+                            }
+                        }
+                    }.onFailure { L.e("event=appvault_picker_config_sw_failed", it) }
+                    chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeActivity#onConfigurationChanged")
+        }.onFailure { L.e("event=appvault_picker_config_sw_hook_failed", it) }
+
+        return hooked > 0
+    }
+
+    private fun hookPickerDensityScale(cl: ClassLoader): Boolean {
+        return runCatching {
+            val cls = cl.loadClass("com.miui.personalassistant.picker.util.DensityScaleUtil")
+            val applyScale = cls.declaredMethods.firstOrNull {
+                it.name == "b" && !Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Float::class.javaPrimitiveType
+            } ?: cls.declaredMethods.firstOrNull {
+                !Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Float::class.javaPrimitiveType &&
+                    it.returnType == Void.TYPE
+            } ?: error("DensityScaleUtil.b(float) not found")
+            val activityField = findFieldInHierarchy(cls, "a")
+                ?: findFieldByTypeName(cls, "com.miui.personalassistant.base.BasicMVVMActivity")
+            val densityField = findFieldInHierarchy(cls, "b")
+                ?.takeIf { it.type == Float::class.javaPrimitiveType }
+
+            module.hook(applyScale)
+                .setId("appvault_picker_density_scale")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    runCatching {
+                        HookPrefs.refreshAppVault(module)
+                        if (HookPrefs.homeAssistantLayoutFit()) {
+                            val scale = chain.getArg(0) as? Float
+                            if (scale != null && scale > 1.0f) {
+                                val sysDensity = densityField?.getFloat(chain.thisObject)
+                                    ?: Resources.getSystem().displayMetrics.density
+                                val metrics = (activityField?.get(chain.thisObject) as? Activity)
+                                    ?.resources?.displayMetrics
+                                    ?: Resources.getSystem().displayMetrics
+                                val shortEdge = minOf(metrics.widthPixels, metrics.heightPixels)
+                                val longEdge = maxOf(metrics.widthPixels, metrics.heightPixels)
+                                val clamped = AppVaultLogic.clampPickerDensityScale(
+                                    scaleFactor = scale,
+                                    systemDensity = sysDensity,
+                                    shortEdgePx = shortEdge,
+                                    longEdgePx = longEdge,
+                                )
+                                if (clamped != scale) {
+                                    L.i(
+                                        "event=appvault_picker_density_clamped " +
+                                            "orig=$scale clamped=$clamped sysDensity=$sysDensity",
+                                    )
+                                    return@intercept chain.proceed(arrayOf<Any?>(clamped))
+                                }
+                            }
+                        }
+                    }.onFailure { L.e("event=appvault_picker_density_clamp_failed", it) }
+                    chain.proceed()
+                }
+            L.i("event=appvault_hook_installed target=DensityScaleUtil#b")
+            true
+        }.getOrElse {
+            L.e("event=appvault_picker_density_hook_failed", it)
+            false
+        }
     }
 
     private fun findMethod(cl: ClassLoader, className: String, name: String, param: Class<*>): Method? =
