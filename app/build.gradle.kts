@@ -31,7 +31,7 @@ android {
         minSdk = 35
         targetSdk = 37
         // versionCode 用 major*10000 + minor*10 + patch，便于后续按语义递增
-        versionCode = 10036
+        versionCode = 10037
         versionName = "1.3.1-Firefly"
 
         // com.miui.home 是 Flutter AOT，没有 Java 层可 hook；「解锁负一屏」只能由

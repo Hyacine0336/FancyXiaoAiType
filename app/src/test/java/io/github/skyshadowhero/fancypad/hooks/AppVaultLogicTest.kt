@@ -304,53 +304,6 @@ class AppVaultLogicTest {
     }
 
     @Test
-    fun foldHomePageAndTerminalOverride_routesMainHomeToFold() {
-        assertTrue(AppVaultLogic.shouldUseFoldHomePageUuid(paidUnlockEnabled = true, currentPageUuid = "os4_home_page"))
-        assertFalse(AppVaultLogic.shouldUseFoldHomePageUuid(paidUnlockEnabled = false, currentPageUuid = "os4_home_page"))
-        assertFalse(AppVaultLogic.shouldUseFoldHomePageUuid(paidUnlockEnabled = true, currentPageUuid = "home_page_fold"))
-
-        assertEquals(
-            "fold",
-            AppVaultLogic.resolvePickerTerminalOverride(
-                paidUnlockEnabled = true,
-                pickerActive = true,
-                shortcutEnabled = false,
-                isShortcutRequest = false,
-                isMainHomeRequest = true,
-            ),
-        )
-        assertEquals(
-            "phone",
-            AppVaultLogic.resolvePickerTerminalOverride(
-                paidUnlockEnabled = true,
-                pickerActive = true,
-                shortcutEnabled = false,
-                isShortcutRequest = false,
-                isMainHomeRequest = false,
-            ),
-        )
-        assertEquals(
-            "phone",
-            AppVaultLogic.resolvePickerTerminalOverride(
-                paidUnlockEnabled = false,
-                pickerActive = false,
-                shortcutEnabled = true,
-                isShortcutRequest = true,
-                isMainHomeRequest = false,
-            ),
-        )
-        assertNull(
-            AppVaultLogic.resolvePickerTerminalOverride(
-                paidUnlockEnabled = false,
-                pickerActive = true,
-                shortcutEnabled = true,
-                isShortcutRequest = false,
-                isMainHomeRequest = false,
-            ),
-        )
-    }
-
-    @Test
     fun normalizePadCardPreviewSize_fixesAllDistortedStyles() {
         // 4x1 (originStyle=3) stretched to 246x112dp (664x302px)
         val norm4x1 = AppVaultLogic.normalizePadCardPreviewSize(3, 664, 302)
@@ -436,6 +389,7 @@ class AppVaultLogicTest {
         assertNull(AppVaultLogic.computePadBannerGroupItemHeightPx(0))
 
         assertEquals(335, AppVaultLogic.computePadBigBannerHeightPx(w42Px = 664, innerHeightPx = 335))
+        assertEquals(352, AppVaultLogic.computePadBigBannerHeightPx(w42Px = 664, innerHeightPx = 500))
         assertEquals(352, AppVaultLogic.computePadBigBannerHeightPx(w42Px = 664, innerHeightPx = 0))
         assertNull(AppVaultLogic.computePadBigBannerHeightPx(w42Px = 0, innerHeightPx = 0))
     }

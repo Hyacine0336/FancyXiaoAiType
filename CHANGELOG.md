@@ -4,44 +4,46 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
 
 - Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Firefly`；APK `versionCode` 保持单调递增（当前为 `10036`），以便直接覆盖更新。
+- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Firefly`；APK `versionCode` 保持单调递增（当前为 `10037`），以便直接覆盖更新。
 
 ---
 
 ## [1.3.1-Firefly] - 2026-12-25
 
-> Based on upstream `1.3.0` (`versionCode = 10036`).  
-> 基于上游 `1.3.0` 版本（`versionCode = 10036`）。
+> Based on upstream `1.3.0` (`versionCode = 10037`).  
+> 基于上游 `1.3.0` 版本（`versionCode = 10037`）。
 
 ### 中文
 
 #### 修复 (Fixed)
-- **右侧推荐页内容丰富度与顶部四按钮对齐**：
-  - 将主推荐页请求（`PickerMainRequest` / `s9.c`）在平板解锁手机小部件时切换为 `home_page_fold` 并配合 `terminal = "fold"`，获取完整多页精选大屏推荐流；
+- **右侧顶部四按钮恢复与「功能分类」正常打开**：
+  - 回退 `10036` 中导致「系统工具」「趣味装扮」缺失及「功能分类」跳转到 `category_page_fold` 卡住加载的 `home_page_fold` / `terminal = "fold"` 改写，恢复 `os4_home_page` + `terminal = "phone"`；
   - 移除 `10035` 中误伤合并缓冲区的 `2x1` 阻止合并 Hook（该 Hook 会导致未配对卡片在 `DefaultDisplayTransformer` 中被丢弃）；
-  - 将「全部应用」「功能分类」「系统工具」「趣味装扮」（`DiamondGridCard` / `r8.p`，`viewType = 36`）移出整行跨度集合并适配单列宽度、紧凑高度与图标字号，使其在双列上方排成齐平的一行。
+  - 将「全部应用」「功能分类」「系统工具」「趣味装扮」（`DiamondGridCard` / `r8.p`，`viewType = 36`）移出整行跨度集合，改为按资源 ID 解析子视图并适配单列宽度、紧凑高度、图标字号与 `ellipsize = END`，排成齐平的一行。
 - **「功能分类」与嵌套 / 横幅卡片重叠错位及缩放异常**：
-  - 修复 `NestedSmallWidgetDelegate`（`mf.a.a`）、`SmallWidgetCard`（`r8.t0.t` 嵌套 dimen 映射与 `add_widget_container` 宽度夹紧）、`NestedBigWidgetDelegate`（`s8.g` 缓存宽高字段）、`BigWidgetDelegate`（`s8.d` 标题 `maxWidth`）在平板缺少 `sw761dp` 覆盖时回退到放大尺寸的问题；
+  - 修复 `NestedSmallWidgetDelegate`（`mf.a.a`）、`SmallWidgetCard`（`r8.t0.t` 嵌套 dimen 映射与 `add_widget_container` 宽度夹紧）、`NestedBigWidgetDelegate`（`s8.g` 缓存 `x`/`y` 字段）、`BigWidgetDelegate`（`s8.d` 标题 `maxWidth`，含 `-1` 分支）在平板缺少 `sw761dp` 覆盖时回退到放大尺寸的问题；
+  - 加固上述反射调用（拆分独立 `runCatching`、继承链字段/方法查找并设置 `isAccessible = true`、补全错误日志）；
   - 修复 `BannerGroupCard`（`r8.j`）上下横幅高度均为 `112dp` 导致的完全重叠，收紧为比例高度（约 `42dp`）；
-  - 修复 `BigBannerCard`（`r8.m`）预览图高度超出 `sw761dp` 内部横幅高度的问题。
+  - 修复 `BigBannerCard`（`r8.m`）预览图高度超出 `sw761dp` 内部横幅与比例上限的问题。
 - **小部件预览比例与拖拽 Span 修正**：
   - 移除 `CardSizeProvider.a` 中仅对 `!isGrid` 生效的限制，全面修正 `isGrid = true` / `false` 及 `isEdit = true` 弹窗下 `4x1`、`4x4(编辑)`、`1x2`、`2x1`、`2x3`、`1x1` 的异常放大与比例拉伸；
-  - 动态解析个人助理 `25.41.97.00` 重命名后的 `DragHelper`（`o9.b`），恢复拖拽添加到负一屏时的 Span 还原。
+  - 动态解析个人助理 `25.41.97.00` 重命名后的 `DragHelper`（`o9.b`，同时校验 `parameterTypes[4] == Int`），恢复拖拽添加到负一屏时的 Span 还原。
 
 ### English
 
 #### Fixed
-- **Right-Pane Feed Richness & Top 4 Shortcut Buttons Alignment**:
-  - Routed `PickerMainRequest` (`s9.c`) to `home_page_fold` with `terminal = "fold"` when phone widget unlock is enabled on tablets to fetch the full multi-page curated large-screen feed;
+- **Restored Top 4 Buttons & Fixed Category Filter Loading**:
+  - Reverted the `10036` `home_page_fold` / `terminal = "fold"` rewrite that dropped "System Tools" / "Fun" and sent "Categories" to `category_page_fold` (causing infinite loading due to `pageId` mismatch); restored `os4_home_page` + `terminal = "phone"`;
   - Removed the `2x1` merge-blocking hook that caused `DefaultDisplayTransformer` to drop unpaired buffered cards;
-  - Removed `viewType = 36` (`DiamondGridCard` / `r8.p`) from `FULL_ROW_PAD_VIEW_TYPES` and fitted each 2-button card to a single column so all 4 buttons ("All Apps", "Categories", "System Tools", "Fun") sit in one flush-aligned horizontal row.
+  - Removed `viewType = 36` (`DiamondGridCard` / `r8.p`) from `FULL_ROW_PAD_VIEW_TYPES` and resolved cell/spacer/icon/text views by ID and type (with `ellipsize = END`) so all 4 buttons sit in one flush-aligned horizontal row.
 - **Category Filter & Nested / Banner Card Overlap and Scaling**:
-  - Fixed oversized nested dimensions falling back from missing `sw761dp` overrides across `NestedSmallWidgetDelegate` (`mf.a.a`), `SmallWidgetCard` (`r8.t0.t` remap + `add_widget_container` width clamp), `NestedBigWidgetDelegate` (`s8.g` cached `x`/`y` fields), and `BigWidgetDelegate` (`s8.d` `TextView.maxWidth`);
+  - Fixed oversized nested dimensions falling back from missing `sw761dp` overrides across `NestedSmallWidgetDelegate` (`mf.a.a`), `SmallWidgetCard` (`r8.t0.t` remap + `add_widget_container` width clamp), `NestedBigWidgetDelegate` (`s8.g` cached `x`/`y` fields), and `BigWidgetDelegate` (`s8.d` `TextView.maxWidth`, including `-1`);
+  - Hardened reflection helpers (separate `runCatching` blocks, hierarchy lookup with `isAccessible = true`, explicit failure logging);
   - Fixed `BannerGroupCard` (`r8.j`) `banner_top` / `banner_bottom` 100% overlap by clamping each item height to ~`42dp`;
-  - Clamped `BigBannerCard` (`r8.m`) preview height to the tablet inner banner height.
+  - Clamped `BigBannerCard` (`r8.m`) preview height to the minimum of tablet inner banner height and proportional height.
 - **Widget Preview Proportions & Drag Span Resolution**:
   - Removed the `!isGrid` gate on `CardSizeProvider.a` so `4x1`, `4x4 (edit)`, `1x2`, `2x1`, `2x3`, and `1x1` proportions are normalized across grid cards, list cards, and detail popups;
-  - Resolved the renamed `DragHelper` (`o9.b` in PA `25.41.97.00`) dynamically so dragging widgets to the negative screen restores accurate spans.
+  - Resolved the renamed `DragHelper` (`o9.b` in PA `25.41.97.00`, verifying `parameterTypes[4] == Int`) dynamically so dragging widgets to the negative screen restores accurate spans.
 
 ---
 

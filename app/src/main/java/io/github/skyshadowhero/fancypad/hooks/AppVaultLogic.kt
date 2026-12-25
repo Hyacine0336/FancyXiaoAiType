@@ -279,28 +279,6 @@ internal object AppVaultLogic {
             itemViewType in FULL_ROW_PAD_VIEW_TYPES
         )
 
-    fun shouldUseFoldHomePageUuid(
-        paidUnlockEnabled: Boolean,
-        currentPageUuid: String?,
-    ): Boolean = paidUnlockEnabled && currentPageUuid == "os4_home_page"
-
-    fun resolvePickerTerminalOverride(
-        paidUnlockEnabled: Boolean,
-        pickerActive: Boolean,
-        shortcutEnabled: Boolean,
-        isShortcutRequest: Boolean,
-        isMainHomeRequest: Boolean,
-    ): String? = when {
-        paidUnlockEnabled && isMainHomeRequest -> "fold"
-        shouldRewriteTerminalToPhone(
-            paidUnlockEnabled = paidUnlockEnabled,
-            pickerActive = pickerActive,
-            shortcutEnabled = shortcutEnabled,
-            isShortcutRequest = isShortcutRequest,
-        ) -> "phone"
-        else -> null
-    }
-
     fun normalizePadCardPreviewSize(
         originStyle: Int,
         widthPx: Int,
@@ -402,10 +380,18 @@ internal object AppVaultLogic {
     fun computePadBannerGroupItemHeightPx(w22Px: Int): Int? =
         if (w22Px <= 0) null else (w22Px * 60f / 160f).roundToInt().coerceAtLeast(1)
 
-    fun computePadBigBannerHeightPx(w42Px: Int, innerHeightPx: Int): Int? = when {
-        innerHeightPx > 0 -> innerHeightPx
-        w42Px > 0 -> (w42Px * 182.53f / 344f).roundToInt().coerceAtLeast(1)
-        else -> null
+    fun computePadBigBannerHeightPx(w42Px: Int, innerHeightPx: Int): Int? {
+        val proportional = if (w42Px > 0) {
+            (w42Px * 182.53f / 344f).roundToInt().coerceAtLeast(1)
+        } else {
+            0
+        }
+        return when {
+            innerHeightPx > 0 && proportional > 0 -> minOf(innerHeightPx, proportional)
+            innerHeightPx > 0 -> innerHeightPx
+            proportional > 0 -> proportional
+            else -> null
+        }
     }
 
     fun computeSmallBannerPadSize(

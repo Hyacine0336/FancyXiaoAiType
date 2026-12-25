@@ -100,7 +100,6 @@ class AppVaultHooks(private val module: XposedInterface) {
         const val SERVICE_DELIVERY_CAPABILITY_CLASS =
             "com.miui.personalassistant.service.servicedelivery.repository.ServiceDeliveryCapability"
         const val CARD_LIST_PAGE_REQUEST_CLASS = "s9.b"
-        const val PICKER_MAIN_REQUEST_CLASS = "s9.c"
         const val NET_COMMON_PARAMS_CLASS =
             "com.miui.personalassistant.network.util.a"
         const val DISPLAY_CARD_MANAGER_CLASS = "z8.b"
@@ -122,9 +121,6 @@ class AppVaultHooks(private val module: XposedInterface) {
 
     /** 标记当前线程正在构造「快捷功能」页请求，供网络拦截器替换 terminal。 */
     private val shortcutPageRequest = ThreadLocal<Boolean>()
-
-    /** 标记当前线程正在构造主推荐页（home_page_fold）请求，供网络拦截器替换 terminal 为 fold。 */
-    private val mainHomePageFoldRequest = ThreadLocal<Boolean>()
 
     /** 仅在 MamlConfigUtil.a / setUpPaidRelateElementVisibility 作用域内临时让 utils.s.C() 返回 true。 */
     private val paidWidgetPhoneOverride = ThreadLocal<Boolean>()
@@ -1545,56 +1541,6 @@ class AppVaultHooks(private val module: XposedInterface) {
             L.i("event=appvault_hook_installed target=PickerCardListPageRequest")
         }.onFailure { L.e("event=appvault_shortcut_page_request_hook_failed", it) }
 
-        // 5b) 主推荐页请求改用 home_page_fold + terminal=fold，获取完整多页精选大屏推荐流。
-        runCatching {
-            val cls = cl.loadClass(PICKER_MAIN_REQUEST_CLASS)
-            val onCreateParams = cls.declaredMethods.firstOrNull {
-                it.name == "onCreateParams" && it.parameterCount == 0
-            } ?: error("$PICKER_MAIN_REQUEST_CLASS.onCreateParams not found")
-            val execute = cls.declaredMethods.firstOrNull {
-                it.name != "onCreateParams" && it.parameterCount == 0 &&
-                    it.returnType.name.endsWith("ResponseWrapper")
-            } ?: error("$PICKER_MAIN_REQUEST_CLASS.execute not found")
-            module.hook(execute)
-                .setId("appvault_main_page_request_scope")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    try {
-                        chain.proceed()
-                    } finally {
-                        mainHomePageFoldRequest.remove()
-                    }
-                }
-            module.hook(onCreateParams)
-                .setId("appvault_main_page_fold_rewrite")
-                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
-                .intercept { chain ->
-                    val result = chain.proceed() ?: return@intercept null
-                    runCatching {
-                        HookPrefs.refreshAppVault(module)
-                        if (isPad()) {
-                            val info = result.javaClass.getField("info").get(result)
-                            if (info != null) {
-                                val pageUuidField = info.javaClass.getField("pageUuid")
-                                val currentUuid = pageUuidField.get(info) as? String
-                                if (AppVaultLogic.shouldUseFoldHomePageUuid(
-                                        paidUnlockEnabled = HookPrefs.homePaidWidgetUnlock(),
-                                        currentPageUuid = currentUuid,
-                                    )
-                                ) {
-                                    pageUuidField.set(info, "home_page_fold")
-                                    mainHomePageFoldRequest.set(true)
-                                    L.i("event=appvault_main_page_fold_rewrite from=$currentUuid to=home_page_fold")
-                                }
-                            }
-                        }
-                    }.onFailure { L.e("event=appvault_main_page_fold_rewrite_failed", it) }
-                    result
-                }
-            hooked++
-            L.i("event=appvault_hook_installed target=PickerMainRequest")
-        }.onFailure { L.e("event=appvault_main_page_fold_hook_failed", it) }
-
         runCatching {
             val cls = resolveCommonParamsClass(cl)
                 ?: error("$NET_COMMON_PARAMS_CLASS not found")
@@ -1612,30 +1558,26 @@ class AppVaultHooks(private val module: XposedInterface) {
                     try {
                         runCatching {
                             HookPrefs.refreshAppVault(module)
-                            if (isPad()) {
-                                val targetTerminal = AppVaultLogic.resolvePickerTerminalOverride(
+                            if (isPad() && AppVaultLogic.shouldRewriteTerminalToPhone(
                                     paidUnlockEnabled = HookPrefs.homePaidWidgetUnlock(),
                                     pickerActive = isPickerActive(),
                                     shortcutEnabled = HookPrefs.homeShortcutEntryEnabled(),
                                     isShortcutRequest = shortcutPageRequest.get() == true,
-                                    isMainHomeRequest = mainHomePageFoldRequest.get() == true,
                                 )
-                                if (targetTerminal != null) {
-                                    val json = result as? org.json.JSONObject
-                                    val oldTerminal = json?.optString("terminal")
-                                    if (json != null && oldTerminal != targetTerminal) {
-                                        json.put("terminal", targetTerminal)
-                                        L.i(
-                                            "event=appvault_shortcut_env " +
-                                                "oldTerminal=$oldTerminal newTerminal=$targetTerminal",
-                                        )
-                                    }
+                            ) {
+                                val json = result as? org.json.JSONObject
+                                val oldTerminal = json?.optString("terminal")
+                                if (json != null && oldTerminal != "phone") {
+                                    json.put("terminal", "phone")
+                                    L.i(
+                                        "event=appvault_shortcut_env " +
+                                            "oldTerminal=$oldTerminal newTerminal=phone",
+                                    )
                                 }
                             }
                         }.onFailure { L.e("event=appvault_shortcut_env_failed", it) }
                     } finally {
                         shortcutPageRequest.remove()
-                        mainHomePageFoldRequest.remove()
                     }
                     result
                 }
@@ -2273,7 +2215,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                                 result.javaClass.getConstructor(Any::class.java, Any::class.java)
                                     .newInstance(norm.first, norm.second)
                             } else null
-                        }.getOrNull()
+                        }.onFailure { L.e("event=appvault_pad_card_size_ratio_failed", it) }.getOrNull()
                         if (fixed != null) return@intercept fixed
                     }
                     result
@@ -2310,36 +2252,37 @@ class AppVaultHooks(private val module: XposedInterface) {
                                 lp.width = spec.containerWidthPx
                                 inner.layoutParams = lp
                             }
-                            if (inner.childCount >= 3) {
-                                inner.getChildAt(1)?.layoutParams?.let { slp ->
-                                    slp.width = spec.spacingPx
-                                    inner.getChildAt(1).layoutParams = slp
-                                }
-                                val iconId = res.getIdentifier("diamond_grid_cell_icon", "id", ASSISTANT_PACKAGE)
-                                for (idx in intArrayOf(0, 2)) {
-                                    val cell = inner.getChildAt(idx) as? android.view.ViewGroup ?: continue
-                                    val cellInner = cell.getChildAt(0) as? android.view.ViewGroup ?: continue
-                                    cellInner.layoutParams?.let { clp ->
-                                        clp.height = spec.cellHeightPx
-                                        cellInner.layoutParams = clp
-                                    }
-                                    if (iconId != 0) {
-                                        val icon = cellInner.findViewById<View>(iconId)
-                                        val ilp = icon?.layoutParams as? android.view.ViewGroup.MarginLayoutParams
-                                        if (icon != null && ilp != null) {
-                                            ilp.width = spec.iconSizePx
-                                            ilp.height = spec.iconSizePx
-                                            ilp.leftMargin = spec.iconMarginStartPx
-                                            ilp.marginStart = spec.iconMarginStartPx
-                                            icon.layoutParams = ilp
-                                        }
-                                    }
-                                    for (c in 0 until cellInner.childCount) {
-                                        val tv = cellInner.getChildAt(c) as? android.widget.TextView ?: continue
-                                        tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, spec.textSizeSp)
-                                        tv.maxLines = 1
+                            for (i in 0 until inner.childCount) {
+                                val child = inner.getChildAt(i)
+                                if (child is android.widget.Space) {
+                                    child.layoutParams?.let { slp ->
+                                        slp.width = spec.spacingPx
+                                        child.layoutParams = slp
                                     }
                                 }
+                            }
+                            val iconId = res.getIdentifier("diamond_grid_cell_icon", "id", ASSISTANT_PACKAGE)
+                            for (cellName in arrayOf("diamond_grid_cell_1", "diamond_grid_cell_2")) {
+                                val cellId = res.getIdentifier(cellName, "id", ASSISTANT_PACKAGE)
+                                if (cellId == 0) continue
+                                val cell = root.findViewById<android.view.ViewGroup>(cellId) ?: continue
+                                val cellInner = cell.getChildAt(0) as? android.view.ViewGroup ?: continue
+                                cellInner.layoutParams?.let { clp ->
+                                    clp.height = spec.cellHeightPx
+                                    cellInner.layoutParams = clp
+                                }
+                                if (iconId != 0) {
+                                    val icon = cellInner.findViewById<View>(iconId)
+                                    val ilp = icon?.layoutParams as? android.view.ViewGroup.MarginLayoutParams
+                                    if (icon != null && ilp != null) {
+                                        ilp.width = spec.iconSizePx
+                                        ilp.height = spec.iconSizePx
+                                        ilp.leftMargin = spec.iconMarginStartPx
+                                        ilp.marginStart = spec.iconMarginStartPx
+                                        icon.layoutParams = ilp
+                                    }
+                                }
+                                updateDiamondCellTextViews(cellInner, spec.textSizeSp)
                             }
                         }
                     }.onFailure { L.e("event=appvault_pad_diamond_grid_fit_failed", it) }
@@ -2355,8 +2298,10 @@ class AppVaultHooks(private val module: XposedInterface) {
             val nestedSize = helperCls.declaredMethods.firstOrNull {
                 it.name == "a" && Modifier.isStatic(it.modifiers) &&
                     it.parameterCount == 2 &&
-                    it.parameterTypes[1] == Int::class.javaPrimitiveType
-            } ?: error("mf.a.a(NestedSmallWidgetDelegate, int) not found")
+                    it.parameterTypes[0].name == "s8.h" &&
+                    it.parameterTypes[1] == Int::class.javaPrimitiveType &&
+                    it.returnType.name == "kotlin.Pair"
+            } ?: error("mf.a.a(s8.h, int) not found")
             module.hook(nestedSize)
                 .setId("appvault_pad_nested_small_size")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -2365,8 +2310,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                     if (HookPrefs.homeAssistantLayoutFit() && isPadDevice(cl)) {
                         val fixed = runCatching {
                             val delegate = chain.getArg(0) ?: return@runCatching null
-                            val ctx = delegate.javaClass.getMethod("getContext").invoke(delegate) as? Context
-                                ?: return@runCatching null
+                            val ctx = invokeGetContext(delegate) ?: return@runCatching null
                             val res = ctx.resources
                             val id22 = res.getIdentifier("pa_widget_size_type_22_width", "dimen", ASSISTANT_PACKAGE)
                             val id42 = res.getIdentifier("pa_widget_size_type_42_width", "dimen", ASSISTANT_PACKAGE)
@@ -2378,7 +2322,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                                 ?: return@runCatching null
                             result.javaClass.getConstructor(Any::class.java, Any::class.java)
                                 .newInstance(norm.first, norm.second)
-                        }.getOrNull()
+                        }.onFailure { L.e("event=appvault_pad_nested_small_size_failed", it) }.getOrNull()
                         if (fixed != null) return@intercept fixed
                     }
                     result
@@ -2403,8 +2347,7 @@ class AppVaultHooks(private val module: XposedInterface) {
                     if (HookPrefs.homeAssistantLayoutFit() && isPadDevice(cl)) {
                         val mapped = runCatching {
                             val dimenId = chain.getArg(0) as? Int ?: return@runCatching null
-                            val ctx = chain.thisObject.javaClass.getMethod("getContext").invoke(chain.thisObject) as? Context
-                                ?: return@runCatching null
+                            val ctx = invokeGetContext(chain.thisObject) ?: return@runCatching null
                             val res = ctx.resources
                             val entryName = runCatching { res.getResourceEntryName(dimenId) }.getOrNull()
                                 ?: return@runCatching null
@@ -2430,14 +2373,17 @@ class AppVaultHooks(private val module: XposedInterface) {
                                     AppVaultLogic.computePadNestedCardSize(7, w22, w42)?.second
                                 else -> null
                             }
-                        }.getOrNull()
+                        }.onFailure { L.e("event=appvault_pad_small_card_nested_dimen_failed", it) }.getOrNull()
                         if (mapped != null && mapped > 0) return@intercept mapped
                     }
                     chain.proceed()
                 }
             hooked++
             L.i("event=appvault_hook_installed target=SmallWidgetCard#t")
+        }.onFailure { L.e("event=appvault_pad_small_card_t_hook_failed", it) }
 
+        runCatching {
+            val smallCardCls = cl.loadClass("r8.t0")
             val onCreated = smallCardCls.declaredMethods.firstOrNull {
                 it.name == "onViewHolderCreated" &&
                     it.parameterCount == 1 &&
@@ -2478,8 +2424,12 @@ class AppVaultHooks(private val module: XposedInterface) {
                     it.parameterCount == 1 &&
                     it.parameterTypes[0] == View::class.java
             } ?: error("NestedBigWidgetDelegate.onViewHolderCreated(View) not found")
-            val fieldX = nestedBigCls.getDeclaredField("x").apply { isAccessible = true }
-            val fieldY = nestedBigCls.getDeclaredField("y").apply { isAccessible = true }
+            val fieldX = findFieldInHierarchy(nestedBigCls, "x")
+                ?.takeIf { it.type == Int::class.javaPrimitiveType }
+                ?: error("NestedBigWidgetDelegate.x (int) not found")
+            val fieldY = findFieldInHierarchy(nestedBigCls, "y")
+                ?.takeIf { it.type == Int::class.javaPrimitiveType }
+                ?: error("NestedBigWidgetDelegate.y (int) not found")
             module.hook(onCreated)
                 .setId("appvault_pad_nested_big_size")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -2507,8 +2457,8 @@ class AppVaultHooks(private val module: XposedInterface) {
             val bind = bigDelegateCls.declaredMethods.firstOrNull {
                 it.name == "v" && !Modifier.isStatic(it.modifiers) && it.parameterCount == 0
             } ?: error("BigWidgetDelegate.v() not found")
-            val fieldO = runCatching { bigDelegateCls.getDeclaredField("o").apply { isAccessible = true } }.getOrNull()
-            val fieldS = runCatching { bigDelegateCls.getDeclaredField("s").apply { isAccessible = true } }.getOrNull()
+            val fieldO = findFieldInHierarchy(bigDelegateCls, "o")
+            val fieldS = findFieldInHierarchy(bigDelegateCls, "s")
             module.hook(bind)
                 .setId("appvault_pad_big_delegate_max_width")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -2516,17 +2466,13 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     runCatching {
                         if (HookPrefs.homeAssistantLayoutFit() && isPadDevice(cl)) {
-                            val ctx = chain.thisObject.javaClass.getMethod("getContext").invoke(chain.thisObject) as? Context
-                                ?: return@runCatching
-                            val res = ctx.resources
-                            val wid = res.getIdentifier("pa_widget_size_type_42_width", "dimen", ASSISTANT_PACKAGE)
-                            if (wid == 0) return@runCatching
-                            val maxW = res.getDimensionPixelSize(wid)
-                            (fieldO?.get(chain.thisObject) as? android.widget.TextView)?.let { tv ->
-                                if (tv.maxWidth > maxW) tv.maxWidth = maxW
-                            }
-                            (fieldS?.get(chain.thisObject) as? android.widget.TextView)?.let { tv ->
-                                if (tv.maxWidth > maxW) tv.maxWidth = maxW
+                            for (f in arrayOf(fieldO, fieldS)) {
+                                val tv = f?.get(chain.thisObject) as? android.widget.TextView ?: continue
+                                val res = tv.resources
+                                val wid = res.getIdentifier("pa_widget_size_type_42_width", "dimen", ASSISTANT_PACKAGE)
+                                if (wid == 0) continue
+                                val maxW = res.getDimensionPixelSize(wid)
+                                if (tv.maxWidth < 0 || tv.maxWidth > maxW) tv.maxWidth = maxW
                             }
                         }
                     }.onFailure { L.e("event=appvault_pad_big_delegate_max_width_failed", it) }
@@ -2688,13 +2634,31 @@ class AppVaultHooks(private val module: XposedInterface) {
         return hooked > 0
     }
 
+    private fun invokeGetContext(target: Any): Context? =
+        findMethodInHierarchy(target.javaClass, "getContext")?.invoke(target) as? Context
+
+    private fun updateDiamondCellTextViews(vg: android.view.ViewGroup, textSizeSp: Float) {
+        for (i in 0 until vg.childCount) {
+            val child = vg.getChildAt(i)
+            when (child) {
+                is android.widget.TextView -> {
+                    child.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, textSizeSp)
+                    child.maxLines = 1
+                    child.ellipsize = android.text.TextUtils.TruncateAt.END
+                }
+                is android.view.ViewGroup -> updateDiamondCellTextViews(child, textSizeSp)
+            }
+        }
+    }
+
     private fun resolveDragHelperMethod(cl: ClassLoader): Method? {
         val candidates = (listOf("o9.b", "o9.c") + ('a'..'z').map { "o9.$it" }).distinct()
         for (name in candidates) {
             val cls = runCatching { cl.loadClass(name) }.getOrNull() ?: continue
             val m = cls.declaredMethods.firstOrNull {
                 it.name == "d" && it.parameterCount == 6 &&
-                    it.parameterTypes[3].name == ITEM_INFO_CLASS
+                    it.parameterTypes[3].name == ITEM_INFO_CLASS &&
+                    it.parameterTypes[4] == Int::class.javaPrimitiveType
             }
             if (m != null) return m
         }
@@ -2704,7 +2668,7 @@ class AppVaultHooks(private val module: XposedInterface) {
     private fun findMethodInHierarchy(cls: Class<*>, name: String): Method? {
         var c: Class<*>? = cls
         while (c != null) {
-            runCatching { return c!!.getDeclaredMethod(name) }
+            runCatching { return c!!.getDeclaredMethod(name).apply { isAccessible = true } }
             c = c.superclass
         }
         return null
