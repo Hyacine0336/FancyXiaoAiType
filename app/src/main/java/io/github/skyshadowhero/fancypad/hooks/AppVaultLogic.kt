@@ -25,7 +25,16 @@ internal object AppVaultLogic {
     const val DIAMOND_GRID_VIEW_TYPE = 36
     const val QUICK_FUNCTION_VIEW_TYPE = 38
     val FULL_ROW_PAD_VIEW_TYPES = setOf(
-        22, 23, 24, 27, 29, 33, 34, 35, 36, 37, 38, 103, 1002,
+        22, 23, 24, 27, 29, 33, 34, 35, 37, 38, 103, 1002,
+    )
+
+    data class PadDiamondGridSpec(
+        val containerWidthPx: Int,
+        val spacingPx: Int,
+        val cellHeightPx: Int,
+        val iconSizePx: Int,
+        val iconMarginStartPx: Int,
+        val textSizeSp: Float,
     )
 
     data class PickerNavSearchSpec(
@@ -270,16 +279,35 @@ internal object AppVaultLogic {
             itemViewType in FULL_ROW_PAD_VIEW_TYPES
         )
 
-    fun shouldPreventDoubleColumnMergeOnPad(originStyle: Int): Boolean =
-        originStyle == 6
+    fun shouldUseFoldHomePageUuid(
+        paidUnlockEnabled: Boolean,
+        currentPageUuid: String?,
+    ): Boolean = paidUnlockEnabled && currentPageUuid == "os4_home_page"
 
-    fun shouldPromoteSmallWidgetToBigOnPad(originStyle: Int, cardType: Int): Boolean =
-        originStyle == 6 && cardType == 9
+    fun resolvePickerTerminalOverride(
+        paidUnlockEnabled: Boolean,
+        pickerActive: Boolean,
+        shortcutEnabled: Boolean,
+        isShortcutRequest: Boolean,
+        isMainHomeRequest: Boolean,
+    ): String? = when {
+        paidUnlockEnabled && isMainHomeRequest -> "fold"
+        shouldRewriteTerminalToPhone(
+            paidUnlockEnabled = paidUnlockEnabled,
+            pickerActive = pickerActive,
+            shortcutEnabled = shortcutEnabled,
+            isShortcutRequest = isShortcutRequest,
+        ) -> "phone"
+        else -> null
+    }
 
     fun normalizePadCardPreviewSize(
         originStyle: Int,
         widthPx: Int,
         heightPx: Int,
+        ref22Px: Int = 0,
+        ref42WidthPx: Int = 0,
+        isEdit: Boolean = false,
     ): Pair<Int, Int>? {
         if (widthPx <= 0 || heightPx <= 0) return null
         return when (originStyle) {
@@ -288,13 +316,96 @@ internal object AppVaultLogic {
             } else {
                 null
             }
+            4 -> if (isEdit && ref42WidthPx > 0 && (widthPx > ref42WidthPx || heightPx > ref42WidthPx)) {
+                ref42WidthPx to ref42WidthPx
+            } else {
+                null
+            }
+            5 -> if (ref22Px > 0) {
+                if (widthPx >= (ref22Px * 0.85f).roundToInt() || heightPx > (ref22Px * 1.35f).roundToInt()) {
+                    (ref22Px * 68f / 160f).roundToInt().coerceAtLeast(1) to ref22Px
+                } else {
+                    null
+                }
+            } else if (heightPx > (widthPx * 1.85f).roundToInt()) {
+                (widthPx * 68f / 160f).roundToInt().coerceAtLeast(1) to widthPx
+            } else {
+                null
+            }
+            6 -> if (ref22Px > 0) {
+                if (widthPx > (ref22Px * 1.35f).roundToInt() || heightPx > (ref22Px * 0.55f).roundToInt()) {
+                    ref22Px to (ref22Px * 60f / 160f).roundToInt().coerceAtLeast(1)
+                } else {
+                    null
+                }
+            } else if (widthPx > (heightPx * 1.5f).roundToInt()) {
+                heightPx to (heightPx * 60f / 160f).roundToInt().coerceAtLeast(1)
+            } else {
+                null
+            }
             7 -> if (heightPx > (widthPx * 1.85f).roundToInt()) {
                 widthPx to (widthPx * 260f / 160f).roundToInt().coerceAtLeast(1)
             } else {
                 null
             }
+            9 -> if (ref22Px > 0) {
+                val target = (ref22Px * 60f / 160f).roundToInt().coerceAtLeast(1)
+                if (widthPx > (target * 1.15f).roundToInt() || heightPx > (target * 1.15f).roundToInt()) {
+                    target to target
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
             else -> null
         }
+    }
+
+    fun computePadNestedCardSize(
+        originStyle: Int,
+        w22Px: Int,
+        w42Px: Int,
+    ): Pair<Int, Int>? {
+        if (w22Px <= 0 || w42Px <= 0) return null
+        return when (originStyle) {
+            1 -> w22Px to w22Px
+            2 -> w42Px to w22Px
+            3 -> w42Px to (w42Px * 60f / 344f).roundToInt().coerceAtLeast(1)
+            4 -> w42Px to w42Px
+            5 -> (w22Px * 68f / 160f).roundToInt().coerceAtLeast(1) to w22Px
+            6 -> w22Px to (w22Px * 60f / 160f).roundToInt().coerceAtLeast(1)
+            7 -> w22Px to (w22Px * 260f / 160f).roundToInt().coerceAtLeast(1)
+            9 -> {
+                val s = (w22Px * 60f / 160f).roundToInt().coerceAtLeast(1)
+                s to s
+            }
+            else -> null
+        }
+    }
+
+    fun computePadDiamondGridSpec(
+        density: Float,
+        columnWidthPx: Int,
+    ): PadDiamondGridSpec? {
+        if (density <= 0f || columnWidthPx <= 0) return null
+        return PadDiamondGridSpec(
+            containerWidthPx = columnWidthPx,
+            spacingPx = (10f * density).roundToInt().coerceAtLeast(1),
+            cellHeightPx = (52f * density).roundToInt().coerceAtLeast(1),
+            iconSizePx = (28f * density).roundToInt().coerceAtLeast(1),
+            iconMarginStartPx = (10f * density).roundToInt(),
+            textSizeSp = 13f,
+        )
+    }
+
+    fun computePadBannerGroupItemHeightPx(w22Px: Int): Int? =
+        if (w22Px <= 0) null else (w22Px * 60f / 160f).roundToInt().coerceAtLeast(1)
+
+    fun computePadBigBannerHeightPx(w42Px: Int, innerHeightPx: Int): Int? = when {
+        innerHeightPx > 0 -> innerHeightPx
+        w42Px > 0 -> (w42Px * 182.53f / 344f).roundToInt().coerceAtLeast(1)
+        else -> null
     }
 
     fun computeSmallBannerPadSize(

@@ -4,7 +4,7 @@
 
 > Forked from [SkyShadowHero/FancyXiaoAiType](https://github.com/SkyShadowHero/FancyXiaoAiType) (branch: `fancypad`).  
 > 更新日志 / Release Notes: [CHANGELOG.md](./CHANGELOG.md)  
-> 版本命名 / Versioning: `<上游版本号>-<崩铁角色英文名>`（e.g. `1.3.1-Cyrene`），APK `versionCode` 单调递增以便覆盖更新。
+> 版本命名 / Versioning: `<上游版本号>-<崩铁角色英文名>`（e.g. `1.3.1-Firefly`），APK `versionCode` 单调递增以便覆盖更新。
 
 ---
 

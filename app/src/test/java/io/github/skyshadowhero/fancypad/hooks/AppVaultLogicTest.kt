@@ -294,7 +294,7 @@ class AppVaultLogicTest {
     fun shouldSpanFullRowInPadGrid_checksServiceDirectAndPhoneFullRowTypes() {
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = true, paidUnlockEnabled = false, itemViewType = null))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1002))
-        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 36))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 36))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 38))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 35, layoutFitEnabled = true))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 34, layoutFitEnabled = true))
@@ -304,37 +304,140 @@ class AppVaultLogicTest {
     }
 
     @Test
-    fun padCardMergeAndPromotion_handles2x1() {
-        assertTrue(AppVaultLogic.shouldPreventDoubleColumnMergeOnPad(6))
-        assertFalse(AppVaultLogic.shouldPreventDoubleColumnMergeOnPad(1))
-        assertFalse(AppVaultLogic.shouldPreventDoubleColumnMergeOnPad(5))
-        assertTrue(AppVaultLogic.shouldPromoteSmallWidgetToBigOnPad(originStyle = 6, cardType = 9))
-        assertFalse(AppVaultLogic.shouldPromoteSmallWidgetToBigOnPad(originStyle = 6, cardType = 8))
-        assertFalse(AppVaultLogic.shouldPromoteSmallWidgetToBigOnPad(originStyle = 1, cardType = 9))
+    fun foldHomePageAndTerminalOverride_routesMainHomeToFold() {
+        assertTrue(AppVaultLogic.shouldUseFoldHomePageUuid(paidUnlockEnabled = true, currentPageUuid = "os4_home_page"))
+        assertFalse(AppVaultLogic.shouldUseFoldHomePageUuid(paidUnlockEnabled = false, currentPageUuid = "os4_home_page"))
+        assertFalse(AppVaultLogic.shouldUseFoldHomePageUuid(paidUnlockEnabled = true, currentPageUuid = "home_page_fold"))
+
+        assertEquals(
+            "fold",
+            AppVaultLogic.resolvePickerTerminalOverride(
+                paidUnlockEnabled = true,
+                pickerActive = true,
+                shortcutEnabled = false,
+                isShortcutRequest = false,
+                isMainHomeRequest = true,
+            ),
+        )
+        assertEquals(
+            "phone",
+            AppVaultLogic.resolvePickerTerminalOverride(
+                paidUnlockEnabled = true,
+                pickerActive = true,
+                shortcutEnabled = false,
+                isShortcutRequest = false,
+                isMainHomeRequest = false,
+            ),
+        )
+        assertEquals(
+            "phone",
+            AppVaultLogic.resolvePickerTerminalOverride(
+                paidUnlockEnabled = false,
+                pickerActive = false,
+                shortcutEnabled = true,
+                isShortcutRequest = true,
+                isMainHomeRequest = false,
+            ),
+        )
+        assertNull(
+            AppVaultLogic.resolvePickerTerminalOverride(
+                paidUnlockEnabled = false,
+                pickerActive = true,
+                shortcutEnabled = true,
+                isShortcutRequest = false,
+                isMainHomeRequest = false,
+            ),
+        )
     }
 
     @Test
-    fun normalizePadCardPreviewSize_fixesStretched4x1And2x3() {
+    fun normalizePadCardPreviewSize_fixesAllDistortedStyles() {
         // 4x1 (originStyle=3) stretched to 246x112dp (664x302px)
         val norm4x1 = AppVaultLogic.normalizePadCardPreviewSize(3, 664, 302)
         assertNotNull(norm4x1)
         assertEquals(664, norm4x1!!.first)
         assertEquals(116, norm4x1.second)
-        // Normal 4x1 stays null
         assertNull(AppVaultLogic.normalizePadCardPreviewSize(3, 664, 116))
+
+        // 4x4 (originStyle=4) edit oversize 282dp (761px) -> 246dp (664px)
+        assertEquals(
+            664 to 664,
+            AppVaultLogic.normalizePadCardPreviewSize(4, 761, 761, ref42WidthPx = 664, isEdit = true),
+        )
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(4, 761, 761, ref42WidthPx = 664, isEdit = false))
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(4, 664, 664, ref42WidthPx = 664, isEdit = true))
+
+        // 1x2 (originStyle=5) blown up to 112x246dp (302x664px) -> 48x112dp (128x302px)
+        assertEquals(
+            128 to 302,
+            AppVaultLogic.normalizePadCardPreviewSize(5, 302, 664, ref22Px = 302),
+        )
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(5, 128, 302, ref22Px = 302))
+
+        // 2x1 (originStyle=6) blown up to 246x112dp (664x302px) -> 112x42dp (302x113px)
+        assertEquals(
+            302 to 113,
+            AppVaultLogic.normalizePadCardPreviewSize(6, 664, 302, ref22Px = 302),
+        )
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(6, 302, 113, ref22Px = 302))
 
         // 2x3 / SuitCard (originStyle=7) stretched to 112x246dp (302x664px)
         val norm2x3 = AppVaultLogic.normalizePadCardPreviewSize(7, 302, 664)
         assertNotNull(norm2x3)
         assertEquals(302, norm2x3!!.first)
         assertEquals(491, norm2x3.second)
-        // Normal 2x3 stays null
         assertNull(AppVaultLogic.normalizePadCardPreviewSize(7, 302, 491))
 
-        // Other styles / invalid inputs
+        // 1x1 (originStyle=9) 60dp (162px) -> 42dp (113px)
+        assertEquals(
+            113 to 113,
+            AppVaultLogic.normalizePadCardPreviewSize(9, 162, 162, ref22Px = 302),
+        )
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(9, 113, 113, ref22Px = 302))
+
+        // Unchanged 2x2 / 4x2 / invalid inputs
         assertNull(AppVaultLogic.normalizePadCardPreviewSize(1, 302, 302))
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(2, 664, 302))
         assertNull(AppVaultLogic.normalizePadCardPreviewSize(3, 0, 302))
         assertNull(AppVaultLogic.normalizePadCardPreviewSize(7, 302, 0))
+    }
+
+    @Test
+    fun computePadNestedCardSize_returnsCanonicalTabletSizes() {
+        val w22 = 302
+        val w42 = 664
+        assertEquals(302 to 302, AppVaultLogic.computePadNestedCardSize(1, w22, w42))
+        assertEquals(664 to 302, AppVaultLogic.computePadNestedCardSize(2, w22, w42))
+        assertEquals(664 to 116, AppVaultLogic.computePadNestedCardSize(3, w22, w42))
+        assertEquals(664 to 664, AppVaultLogic.computePadNestedCardSize(4, w22, w42))
+        assertEquals(128 to 302, AppVaultLogic.computePadNestedCardSize(5, w22, w42))
+        assertEquals(302 to 113, AppVaultLogic.computePadNestedCardSize(6, w22, w42))
+        assertEquals(302 to 491, AppVaultLogic.computePadNestedCardSize(7, w22, w42))
+        assertEquals(113 to 113, AppVaultLogic.computePadNestedCardSize(9, w22, w42))
+        assertNull(AppVaultLogic.computePadNestedCardSize(99, w22, w42))
+        assertNull(AppVaultLogic.computePadNestedCardSize(1, 0, w42))
+        assertNull(AppVaultLogic.computePadNestedCardSize(1, w22, 0))
+    }
+
+    @Test
+    fun padDiamondAndBannerHelpers_computeExpectedValues() {
+        val spec = AppVaultLogic.computePadDiamondGridSpec(density = 2.5f, columnWidthPx = 664)
+        assertNotNull(spec)
+        assertEquals(664, spec!!.containerWidthPx)
+        assertEquals(25, spec.spacingPx)
+        assertEquals(130, spec.cellHeightPx)
+        assertEquals(70, spec.iconSizePx)
+        assertEquals(25, spec.iconMarginStartPx)
+        assertEquals(13f, spec.textSizeSp, 0.001f)
+        assertNull(AppVaultLogic.computePadDiamondGridSpec(density = 0f, columnWidthPx = 664))
+        assertNull(AppVaultLogic.computePadDiamondGridSpec(density = 2.5f, columnWidthPx = 0))
+
+        assertEquals(113, AppVaultLogic.computePadBannerGroupItemHeightPx(302))
+        assertNull(AppVaultLogic.computePadBannerGroupItemHeightPx(0))
+
+        assertEquals(335, AppVaultLogic.computePadBigBannerHeightPx(w42Px = 664, innerHeightPx = 335))
+        assertEquals(352, AppVaultLogic.computePadBigBannerHeightPx(w42Px = 664, innerHeightPx = 0))
+        assertNull(AppVaultLogic.computePadBigBannerHeightPx(w42Px = 0, innerHeightPx = 0))
     }
 
     @Test

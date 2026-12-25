@@ -31,8 +31,8 @@ android {
         minSdk = 35
         targetSdk = 37
         // versionCode 用 major*10000 + minor*10 + patch，便于后续按语义递增
-        versionCode = 10035
-        versionName = "1.3.1-Cyrene"
+        versionCode = 10036
+        versionName = "1.3.1-Firefly"
 
         // com.miui.home 是 Flutter AOT，没有 Java 层可 hook；「解锁负一屏」只能由
         // 这个 native 库在桌面进程里改 libapp.so 的机器码（见 src/main/cpp/home_unlock.cpp）。
