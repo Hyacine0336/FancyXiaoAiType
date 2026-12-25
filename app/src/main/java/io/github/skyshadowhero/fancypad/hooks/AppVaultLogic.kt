@@ -24,6 +24,19 @@ internal object AppVaultLogic {
     const val SECTION_TITLE_VIEW_TYPE = 1002
     const val DIAMOND_GRID_VIEW_TYPE = 36
     const val QUICK_FUNCTION_VIEW_TYPE = 38
+    val FULL_ROW_PAD_VIEW_TYPES = setOf(
+        22, 23, 24, 27, 29, 33, 34, 35, 36, 37, 38, 103, 1002,
+    )
+
+    data class PickerNavSearchSpec(
+        val heightPx: Int,
+        val topMarginPx: Int,
+        val horizontalMarginPx: Int,
+        val iconSizePx: Int,
+        val iconMarginStartPx: Int,
+        val iconMarginEndPx: Int,
+        val textSizeSp: Float,
+    )
 
     data class GridSpec(
         val contentWidth: Int,
@@ -250,11 +263,87 @@ internal object AppVaultLogic {
         isServiceDirectFragment: Boolean,
         paidUnlockEnabled: Boolean,
         itemViewType: Int?,
+        layoutFitEnabled: Boolean = false,
     ): Boolean = isServiceDirectFragment || (
-        paidUnlockEnabled && (
-            itemViewType == SECTION_TITLE_VIEW_TYPE ||
-                itemViewType == DIAMOND_GRID_VIEW_TYPE ||
-                itemViewType == QUICK_FUNCTION_VIEW_TYPE
-            )
+        (paidUnlockEnabled || layoutFitEnabled) &&
+            itemViewType != null &&
+            itemViewType in FULL_ROW_PAD_VIEW_TYPES
         )
+
+    fun shouldPreventDoubleColumnMergeOnPad(originStyle: Int): Boolean =
+        originStyle == 6
+
+    fun shouldPromoteSmallWidgetToBigOnPad(originStyle: Int, cardType: Int): Boolean =
+        originStyle == 6 && cardType == 9
+
+    fun normalizePadCardPreviewSize(
+        originStyle: Int,
+        widthPx: Int,
+        heightPx: Int,
+    ): Pair<Int, Int>? {
+        if (widthPx <= 0 || heightPx <= 0) return null
+        return when (originStyle) {
+            3 -> if (heightPx > (widthPx * 0.28f).roundToInt()) {
+                widthPx to (widthPx * 60f / 344f).roundToInt().coerceAtLeast(1)
+            } else {
+                null
+            }
+            7 -> if (heightPx > (widthPx * 1.85f).roundToInt()) {
+                widthPx to (widthPx * 260f / 160f).roundToInt().coerceAtLeast(1)
+            } else {
+                null
+            }
+            else -> null
+        }
+    }
+
+    fun computeSmallBannerPadSize(
+        currentWidthPx: Int,
+        currentHeightPx: Int,
+        maxSlotWidthPx: Int,
+    ): Pair<Int, Int>? {
+        if (currentWidthPx <= maxSlotWidthPx || maxSlotWidthPx <= 0 || currentHeightPx <= 0) {
+            return null
+        }
+        val newHeight = (currentHeightPx.toFloat() * maxSlotWidthPx / currentWidthPx)
+            .roundToInt()
+            .coerceAtLeast(1)
+        return maxSlotWidthPx to newHeight
+    }
+
+    fun computePickerNavCenterPaddingPx(
+        totalLeftWidthPx: Int,
+        navDesignWidthPx: Int,
+    ): Int = ((totalLeftWidthPx - navDesignWidthPx) / 2).coerceAtLeast(0)
+
+    fun computePickerNavSearchSpec(
+        density: Float,
+        actionBarHeightPx: Int,
+        actionBarPaddingTopPx: Int,
+    ): PickerNavSearchSpec? {
+        if (density <= 0f) return null
+        val heightPx = (36f * density).roundToInt().coerceAtLeast(1)
+        val horizontalMarginPx = (18f * density).roundToInt()
+        val iconSizePx = (18f * density).roundToInt().coerceAtLeast(1)
+        val iconMarginStartPx = (12f * density).roundToInt()
+        val iconMarginEndPx = (6f * density).roundToInt()
+        val textSizeSp = 14f
+        val fallbackTop = (22f * density).roundToInt()
+        val topMarginPx = computePickerNavSearchTopMarginPx(
+            currentTopMarginPx = 0,
+            actionBarHeightPx = actionBarHeightPx,
+            actionBarPaddingTopPx = actionBarPaddingTopPx,
+            searchBarHeightPx = heightPx,
+            fallbackMinTopMarginPx = fallbackTop,
+        ) ?: fallbackTop
+        return PickerNavSearchSpec(
+            heightPx = heightPx,
+            topMarginPx = topMarginPx,
+            horizontalMarginPx = horizontalMarginPx,
+            iconSizePx = iconSizePx,
+            iconMarginStartPx = iconMarginStartPx,
+            iconMarginEndPx = iconMarginEndPx,
+            textSizeSp = textSizeSp,
+        )
+    }
 }

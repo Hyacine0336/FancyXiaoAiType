@@ -296,7 +296,73 @@ class AppVaultLogicTest {
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1002))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 36))
         assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 38))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 35, layoutFitEnabled = true))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 34, layoutFitEnabled = true))
         assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 1002))
         assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 102, layoutFitEnabled = true))
+    }
+
+    @Test
+    fun padCardMergeAndPromotion_handles2x1() {
+        assertTrue(AppVaultLogic.shouldPreventDoubleColumnMergeOnPad(6))
+        assertFalse(AppVaultLogic.shouldPreventDoubleColumnMergeOnPad(1))
+        assertFalse(AppVaultLogic.shouldPreventDoubleColumnMergeOnPad(5))
+        assertTrue(AppVaultLogic.shouldPromoteSmallWidgetToBigOnPad(originStyle = 6, cardType = 9))
+        assertFalse(AppVaultLogic.shouldPromoteSmallWidgetToBigOnPad(originStyle = 6, cardType = 8))
+        assertFalse(AppVaultLogic.shouldPromoteSmallWidgetToBigOnPad(originStyle = 1, cardType = 9))
+    }
+
+    @Test
+    fun normalizePadCardPreviewSize_fixesStretched4x1And2x3() {
+        // 4x1 (originStyle=3) stretched to 246x112dp (664x302px)
+        val norm4x1 = AppVaultLogic.normalizePadCardPreviewSize(3, 664, 302)
+        assertNotNull(norm4x1)
+        assertEquals(664, norm4x1!!.first)
+        assertEquals(116, norm4x1.second)
+        // Normal 4x1 stays null
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(3, 664, 116))
+
+        // 2x3 / SuitCard (originStyle=7) stretched to 112x246dp (302x664px)
+        val norm2x3 = AppVaultLogic.normalizePadCardPreviewSize(7, 302, 664)
+        assertNotNull(norm2x3)
+        assertEquals(302, norm2x3!!.first)
+        assertEquals(491, norm2x3.second)
+        // Normal 2x3 stays null
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(7, 302, 491))
+
+        // Other styles / invalid inputs
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(1, 302, 302))
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(3, 0, 302))
+        assertNull(AppVaultLogic.normalizePadCardPreviewSize(7, 302, 0))
+    }
+
+    @Test
+    fun computeSmallBannerPadSize_clampsToSlotWidth() {
+        val fitted = AppVaultLogic.computeSmallBannerPadSize(currentWidthPx = 454, currentHeightPx = 432, maxSlotWidthPx = 302)
+        assertNotNull(fitted)
+        assertEquals(302, fitted!!.first)
+        assertEquals(287, fitted.second)
+        assertNull(AppVaultLogic.computeSmallBannerPadSize(currentWidthPx = 300, currentHeightPx = 280, maxSlotWidthPx = 302))
+        assertNull(AppVaultLogic.computeSmallBannerPadSize(currentWidthPx = 454, currentHeightPx = 0, maxSlotWidthPx = 302))
+    }
+
+    @Test
+    fun computePickerNavCenterPaddingAndSearchSpec_computesCompactCenteredValues() {
+        // Total left width 862, design width 729 -> symmetric padding 66px
+        assertEquals(66, AppVaultLogic.computePickerNavCenterPaddingPx(862, 729))
+        assertEquals(0, AppVaultLogic.computePickerNavCenterPaddingPx(700, 729))
+
+        val spec = AppVaultLogic.computePickerNavSearchSpec(density = 2.5f, actionBarHeightPx = 177, actionBarPaddingTopPx = 31)
+        assertNotNull(spec)
+        assertEquals(90, spec!!.heightPx)
+        assertEquals(45, spec.horizontalMarginPx)
+        assertEquals(45, spec.iconSizePx)
+        assertEquals(30, spec.iconMarginStartPx)
+        assertEquals(15, spec.iconMarginEndPx)
+        assertEquals(14f, spec.textSizeSp, 0.001f)
+        assertEquals(59, spec.topMarginPx)
+
+        assertNull(AppVaultLogic.computePickerNavSearchSpec(density = 0f, actionBarHeightPx = 177, actionBarPaddingTopPx = 31))
     }
 }

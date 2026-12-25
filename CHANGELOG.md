@@ -4,14 +4,14 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
 
 - Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Cyrene`；APK `versionCode` 保持单调递增（当前为 `10034`），以便直接覆盖更新。
+- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.1-Cyrene`；APK `versionCode` 保持单调递增（当前为 `10035`），以便直接覆盖更新。
 
 ---
 
 ## [1.3.1-Cyrene] - 2026-12-25
 
-> Based on upstream `1.3.0` (`versionCode = 10034`).  
-> 基于上游 `1.3.0` 版本（`versionCode = 10034`）。
+> Based on upstream `1.3.0` (`versionCode = 10035`).  
+> 基于上游 `1.3.0` 版本（`versionCode = 10035`）。
 
 ### 中文
 
@@ -35,7 +35,8 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 - **平板小部件选择器错位与放大**：
   - 通过 `Activity.attachBaseContext` 与 `onConfigurationChanged` 将落入 `sw845dp` 等非平板资源桶的平板 `smallestScreenWidthDp`（如 `sw854dp`）规范化至 `sw761dp`；
   - 夹紧 `DensityScaleUtil#b(float)` 的缩放系数，防止选择器内容超出物理屏幕；
-  - 修复平板 `sw679dp+` 资源桶下左侧搜索栏 `topMargin` 仅 `4dp` 导致过于靠上的问题，改为与右侧标题栏垂直居中对齐（约 `19.6dp`）。
+  - 修复平板 `sw679dp+` 资源桶下左侧搜索栏 `topMargin` 仅 `4dp` 导致过于靠上的问题，并消除 `picker_split_region` 导致的左侧导航栏右偏空白，使导航栏与搜索栏在左侧列对称居中并收紧搜索栏尺寸（高度 `36dp`、图标 `18dp`、字号 `14sp`）；
+  - 修复平板右侧添加小部件界面重叠错位与拉伸变形：`DoubleColumnCard`（`r8.s.o`）在平板端水平外边距清零、阻止 `2x1`（`originStyle = 6`）误并入双列半宽槽位并提升为整列卡片、补全分割线 `viewType = 35` 等整行跨度，并修正 `4x1` / `2x3` / `SuitCard` / `SmallBannerCard` 预览图比例与宽度。
 - **负一屏设置项门控与同步**：统一 `HookPrefs` 中 `home*` 偏好的总开关门控，修复 `RemoteConfig` 服务绑定重放写入队列的 Bug，修正 `DesktopPage` 与 `HomePage` 状态同步。
 - **平行视界分栏 (`EmbeddingRatioHooks`)**：修复 `Math.clamp(max, min, pos)` 参数顺序写反的问题，防止分隔线拖至下限以下时触发 `IllegalArgumentException` 崩溃。
 - **文件管理器 (`FileManagerHooks`)**：
@@ -86,7 +87,8 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 - **Tablet Widget Picker Misalignment & Overscaling**:
   - Normalized tablet `smallestScreenWidthDp` hole buckets (such as `sw854dp` falling into `sw845dp`) to `sw761dp` in `Activity.attachBaseContext` and `onConfigurationChanged`;
   - Clamped `DensityScaleUtil#b(float)` scale factor so picker layouts stay within physical screen bounds;
-  - Fixed the left navigation search bar sitting too high near the top-left corner in `sw679dp+` buckets (`topMargin = 4dp`), aligning it vertically with the right-pane action bar (`~19.6dp`).
+  - Fixed the left navigation search bar sitting too high in `sw679dp+` buckets (`topMargin = 4dp`), collapsed `picker_split_region` so the left navigation pane centers symmetrically in its column, and compacted the search bar (`36dp` height, `18dp` icon, `14sp` text);
+  - Fixed right-pane overlap, misalignment, and aspect-ratio stretching on tablets: zeroed `DoubleColumnCard` (`r8.s.o`) horizontal margins, prevented `2x1` (`originStyle = 6`) widgets from merging into half-width double-column slots (promoting them to full-column cards), added divider `viewType = 35` and other full-width types to `PagingSpanSizeLookup`, and normalized stretched `4x1` / `2x3` / `SuitCard` / `SmallBannerCard` preview dimensions.
 - **Negative Screen Pref Gating & Sync**: Gated all `home*` getters in `HookPrefs` under `homeUnlockEnabled`, fixed `RemoteConfig` pending-write replay on bind, and synced `DesktopPage` / `HomePage` scope state.
 - **Parallel Split Ratio (`EmbeddingRatioHooks`)**: Fixed inverted `Math.clamp(max, min, pos)` arguments to prevent `IllegalArgumentException` when dragging the divider below minimum.
 - **File Manager (`FileManagerHooks`)**:

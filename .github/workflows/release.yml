@@ -58,8 +58,10 @@ jobs:
           else
             TAG_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           fi
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
           echo "TAG_NAME=${TAG_NAME}" >> "$GITHUB_ENV"
-          echo "Resolved TAG_NAME=${TAG_NAME}"
+          echo "VERSION_CODE=${VERSION_CODE}" >> "$GITHUB_ENV"
+          echo "Resolved TAG_NAME=${TAG_NAME}, VERSION_CODE=${VERSION_CODE}"
 
       - name: Build and test release APK
         env:
@@ -87,7 +89,7 @@ jobs:
       - name: Prepare release artifact
         run: |
           mkdir -p release-out
-          cp app/build/outputs/apk/release/app-release.apk "release-out/FancyPad-${TAG_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-out/FancyPad-${TAG_NAME}-${VERSION_CODE}.apk"
           ls -lh release-out/
 
       - name: Upload APK artifact
