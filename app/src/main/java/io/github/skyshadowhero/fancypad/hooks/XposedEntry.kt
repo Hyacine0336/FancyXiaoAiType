@@ -267,10 +267,14 @@ class XposedEntry : XposedModule() {
             }
 
             Target.SYSTEM_PACKAGE -> {
+                if (!ProcessNames.isSystemProcess(processName)) return
                 L.i("event=package_ready package=system process=$processName")
                 HookPrefs.bind(this)
                 installWithRetry("system_cursor") { cursorHooks.installSystemHooks(cl) }
                 installWithRetry("system_stylus") { stylusSystemHooks.install(cl) }
+                installWithRetry("system_hyper_view_scale") {
+                    hyperViewScaleHooks.installSystemHooks(cl)
+                }
             }
 
             Target.SYSTEM_UI_PACKAGE -> {
@@ -456,6 +460,8 @@ class XposedEntry : XposedModule() {
         appVaultHooks.resetInstalled()
         homeHooks.resetInstalled()
         screenshotHooks.resetInstalled()
+        cursorHooks.resetInstalled()
+        fileManagerHooks.resetInstalled()
         retryCounts.clear()
         installForPackage(pkg, cl)
     }

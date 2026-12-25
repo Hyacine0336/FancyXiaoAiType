@@ -151,17 +151,19 @@ fun AppShell(
     // 判定规则两者完全一致：任一项超过「该项上限的 6/10」即告警。
     // 间隙的上限来自屏幕宽度（越大越可能顶出屏幕），按键间距的上限来自各自滑块的量程。
     val oversized = buildList {
-        if (uiState.gapEnabled) {
-            add(SpaceWarning.Item("横屏中心间隙", uiState.gapLand, gapMaxLand))
-            add(SpaceWarning.Item("竖屏中心间隙", uiState.gapPort, gapMaxPort))
-        }
-        if (uiState.spaceEnabled) {
-            add(SpaceWarning.Item("横屏按键高度", uiState.spaceKeyHLand, PrefKeys.SPACE_KEY_H_MAX))
-            add(SpaceWarning.Item("横屏键横向间距", uiState.spaceKeyHorizLand, PrefKeys.SPACE_MAX))
-            add(SpaceWarning.Item("横屏行间距", uiState.spaceRowLand, PrefKeys.SPACE_MAX))
-            add(SpaceWarning.Item("竖屏按键高度", uiState.spaceKeyHPort, PrefKeys.SPACE_KEY_H_MAX))
-            add(SpaceWarning.Item("竖屏键横向间距", uiState.spaceKeyHorizPort, PrefKeys.SPACE_MAX))
-            add(SpaceWarning.Item("竖屏行间距", uiState.spaceRowPort, PrefKeys.SPACE_MAX))
+        if (uiState.virtualKbEnabled) {
+            if (uiState.gapEnabled) {
+                add(SpaceWarning.Item("横屏中心间隙", uiState.gapLand, gapMaxLand))
+                add(SpaceWarning.Item("竖屏中心间隙", uiState.gapPort, gapMaxPort))
+            }
+            if (uiState.spaceEnabled) {
+                add(SpaceWarning.Item("横屏按键高度", uiState.spaceKeyHLand, PrefKeys.SPACE_KEY_H_MAX))
+                add(SpaceWarning.Item("横屏键横向间距", uiState.spaceKeyHorizLand, PrefKeys.SPACE_MAX))
+                add(SpaceWarning.Item("横屏行间距", uiState.spaceRowLand, PrefKeys.SPACE_MAX))
+                add(SpaceWarning.Item("竖屏按键高度", uiState.spaceKeyHPort, PrefKeys.SPACE_KEY_H_MAX))
+                add(SpaceWarning.Item("竖屏键横向间距", uiState.spaceKeyHorizPort, PrefKeys.SPACE_MAX))
+                add(SpaceWarning.Item("竖屏行间距", uiState.spaceRowPort, PrefKeys.SPACE_MAX))
+            }
         }
     }.let { SpaceWarning.exceeded(it) }
 

@@ -180,6 +180,7 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     /** 从侧栏学来的遮罩色（颜色 + 取样时的明暗模式）。 */
     private val learnedMask = WeakHashMap<ViewGroup, Pair<Int, Boolean>>()
+    private val learnedPressMask = WeakHashMap<ViewGroup, Pair<Int, Boolean>>()
 
     /** 每个列表各自待弹出的右键菜单（按下时记下，UP 之后再弹）。 */
     private val pendingMenus = WeakHashMap<ViewGroup, PendingMenu>()
@@ -221,6 +222,10 @@ class FileManagerHooks(private val module: XposedInterface) {
     private var lastHoverY = -1f
 
     // ------------------------------------------------------------------ 安装
+
+    fun resetInstalled() {
+        installed = false
+    }
 
     fun install(classLoader: ClassLoader): Boolean {
         if (installed) return true
@@ -673,12 +678,13 @@ class FileManagerHooks(private val module: XposedInterface) {
     private fun maskColor(rv: ViewGroup, pressed: Boolean = false): Int {
         val night = (rv.context.resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        learnedMask[rv]?.let { if (it.second == night) return it.first }
+        val cache = if (pressed) learnedPressMask else learnedMask
+        cache[rv]?.let { if (it.second == night) return it.first }
         val fallback = if (night) Color.argb(FALLBACK_ALPHA, 255, 255, 255)
         else Color.argb(FALLBACK_ALPHA, 0, 0, 0)
         val learned = runCatching { sampleSidebarMaskColor(rv.context, pressed) }.getOrNull()
             ?: fallback
-        learnedMask[rv] = learned to night
+        cache[rv] = learned to night
         return learned
     }
 
@@ -1303,6 +1309,7 @@ class FileManagerHooks(private val module: XposedInterface) {
         val ctx = rv.context
         // 弹菜单前从框架重读偏好：已注入进程不一定收得到变更通知（见 AppMenuHooks 同款处理）。
         runCatching { HookPrefs.rebind(module) }
+        if (!HookPrefs.fileManagerEnabled() || !HookPrefs.fileManagerRightClick()) return
         val enabled = HookPrefs.fileManagerMenuItems()
             .split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
         // 完整顺序（含未启用项）；显示时只取出现在 enabled 里的 key，按此顺序排列。
@@ -1546,7 +1553,7 @@ class FileManagerHooks(private val module: XposedInterface) {
 
     private fun itemViewAt(rv: ViewGroup, position: Int): View? = runCatching {
         val holder = apiOfRv(rv.javaClass).findViewHolderAt?.invoke(rv, position) ?: return null
-        holder.javaClass.getMethod("getItemView").invoke(holder) as? View
+        holder.javaClass.getField("itemView").get(holder) as? View
     }.getOrNull()
 
     private fun isListItem(rv: ViewGroup, v: View): Boolean = runCatching {

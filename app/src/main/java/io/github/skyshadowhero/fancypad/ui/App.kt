@@ -171,6 +171,7 @@ class AppUiState {
     var homeShortcutEntryEnabled by mutableStateOf(PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT)
     // 手机版智能助理在平板上的浮动弹层宽度适配
     var homeAssistantLayoutFit by mutableStateOf(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
+    var homePaidWidgetUnlock by mutableStateOf(PrefKeys.HOME_PAID_WIDGET_UNLOCK_DEFAULT)
 
     // ---- 负一屏小部件缩放（放在系统桌面域；100% = 优化默认大小）----
     var widgetZoomPercent by mutableStateOf(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
@@ -380,8 +381,9 @@ private suspend fun applyServiceReady(uiState: AppUiState, ready: Boolean) {
         uiState.scopeKnown = false
         return
     }
-    loadConfigInto(uiState)
-    uiState.loaded = true
+    if (loadConfigInto(uiState)) {
+        uiState.loaded = true
+    }
     refreshRuntimeState(uiState)
 }
 
@@ -395,19 +397,22 @@ private suspend fun refreshRuntimeState(uiState: AppUiState) {
 }
 
 /** 一次性把远端配置读进 UI 状态。逐键 runCatching，单键异常不影响整体。 */
-private fun loadConfigInto(uiState: AppUiState) {
-    val p = RemoteConfig.prefs() ?: return
+private fun loadConfigInto(uiState: AppUiState): Boolean {
+    val p = RemoteConfig.prefs() ?: return false
     uiState.virtualKbEnabled = p.runCatching {
         getBoolean(PrefKeys.VIRTUAL_KB_ENABLED, PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
     }.getOrDefault(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
     uiState.gapEnabled = p.runCatching { getBoolean(PrefKeys.GAP_ENABLED, false) }.getOrDefault(false)
-    uiState.gapLand = p.runCatching { getFloat(PrefKeys.GAP_LAND, 0f) }.getOrDefault(0f)
-        .takeIf { it > 0f } ?: PrefKeys.GAP_DEFAULT_LAND
-    uiState.gapPort = p.runCatching { getFloat(PrefKeys.GAP_PORT, 0f) }.getOrDefault(0f)
-        .takeIf { it > 0f } ?: PrefKeys.GAP_DEFAULT_PORT
+    uiState.gapLand = p.runCatching { getFloat(PrefKeys.GAP_LAND, PrefKeys.GAP_DEFAULT_LAND) }
+        .getOrDefault(PrefKeys.GAP_DEFAULT_LAND)
+        .takeIf { it >= 0f && it.isFinite() } ?: PrefKeys.GAP_DEFAULT_LAND
+    uiState.gapPort = p.runCatching { getFloat(PrefKeys.GAP_PORT, PrefKeys.GAP_DEFAULT_PORT) }
+        .getOrDefault(PrefKeys.GAP_DEFAULT_PORT)
+        .takeIf { it >= 0f && it.isFinite() } ?: PrefKeys.GAP_DEFAULT_PORT
     uiState.cornerEnabled = p.runCatching { getBoolean(PrefKeys.CORNER_ENABLED, false) }.getOrDefault(false)
-    uiState.cornerDp = p.runCatching { getFloat(PrefKeys.CORNER_DP, 0f) }.getOrDefault(0f)
-        .takeIf { it > 0f } ?: PrefKeys.CORNER_DEFAULT
+    uiState.cornerDp = p.runCatching { getFloat(PrefKeys.CORNER_DP, PrefKeys.CORNER_DEFAULT) }
+        .getOrDefault(PrefKeys.CORNER_DEFAULT)
+        .takeIf { it >= 0f && it.isFinite() } ?: PrefKeys.CORNER_DEFAULT
     uiState.bubbleCornerDp = p.runCatching {
         getFloat(PrefKeys.BUBBLE_CORNER_DP, PrefKeys.BUBBLE_CORNER_DEFAULT)
     }.getOrDefault(PrefKeys.BUBBLE_CORNER_DEFAULT)
@@ -636,6 +641,12 @@ private fun loadConfigInto(uiState: AppUiState) {
             PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT,
         )
     }.getOrDefault(PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT)
+    uiState.homePaidWidgetUnlock = p.runCatching {
+        getBoolean(
+            PrefKeys.HOME_PAID_WIDGET_UNLOCK,
+            PrefKeys.HOME_PAID_WIDGET_UNLOCK_DEFAULT,
+        )
+    }.getOrDefault(PrefKeys.HOME_PAID_WIDGET_UNLOCK_DEFAULT)
     uiState.widgetZoomPercent = p.runCatching {
         getFloat(PrefKeys.HOME_WIDGET_ZOOM_PERCENT, PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
     }.getOrDefault(PrefKeys.HOME_WIDGET_ZOOM_DEFAULT)
@@ -701,4 +712,5 @@ private fun loadConfigInto(uiState: AppUiState) {
     uiState.stylusGestureEnabled = p.runCatching {
         getBoolean(PrefKeys.STYLUS_GESTURE_ENABLED, false)
     }.getOrDefault(false)
+    return true
 }

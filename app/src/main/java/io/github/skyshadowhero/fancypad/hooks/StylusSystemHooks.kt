@@ -256,19 +256,29 @@ class StylusSystemHooks(private val module: XposedModule) {
                 .setId("stylus_imi_parcel")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    if (HookPrefs.stylusWhitelist(module)) {
-                        val info = chain.thisObject as? InputMethodInfo
-                        if (info?.packageName == TARGET_PACKAGE) {
-                            runCatching { field.setBoolean(info, true) }
-                                .onSuccess {
-                                    if (!parcelForced) {
-                                        parcelForced = true
-                                        L.i("event=stylus_imi_parcel_forced pkg=$TARGET_PACKAGE")
+                    val info = chain.thisObject as? InputMethodInfo
+                    if (HookPrefs.stylusWhitelist(module) && info?.packageName == TARGET_PACKAGE) {
+                        synchronized(info) {
+                            val prev = runCatching { field.getBoolean(info) }.getOrNull()
+                            if (prev != null) {
+                                runCatching { field.setBoolean(info, true) }
+                                    .onSuccess {
+                                        if (!parcelForced) {
+                                            parcelForced = true
+                                            L.i("event=stylus_imi_parcel_forced pkg=$TARGET_PACKAGE")
+                                        }
                                     }
+                                    .onFailure {
+                                        L.sampled("stylus_imi_parcel_set_failed", limit = 3) {
+                                            "event=stylus_imi_parcel_set_failed msg=${it.message}"
+                                        }
+                                    }
+                                try {
+                                    return@intercept chain.proceed()
+                                } finally {
+                                    runCatching { field.setBoolean(info, prev) }
                                 }
-                                .onFailure { L.sampled("stylus_imi_parcel_set_failed", limit = 3) {
-                                    "event=stylus_imi_parcel_set_failed msg=${it.message}"
-                                } }
+                            }
                         }
                     }
                     chain.proceed()

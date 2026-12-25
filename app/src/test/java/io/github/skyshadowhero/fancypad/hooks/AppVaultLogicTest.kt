@@ -222,4 +222,77 @@ class AppVaultLogicTest {
         assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, 2136, 0), 0.0001f)
         assertEquals(1.25f, AppVaultLogic.clampPickerDensityScale(1.25f, 2.5f, 2136, -3200), 0.0001f)
     }
+
+    @Test
+    fun computePickerNavSearchTopMarginPx_alignsWithActionBarAndIsIdempotent() {
+        // sw761dp @ 2.5f: actionBarH=177, padTop=31, searchH=110 -> center=104, top=49
+        // When fallbackMinTopMarginPx=50, target coerces up to 50.
+        assertEquals(
+            50,
+            AppVaultLogic.computePickerNavSearchTopMarginPx(
+                currentTopMarginPx = 10,
+                actionBarHeightPx = 177,
+                actionBarPaddingTopPx = 31,
+                searchBarHeightPx = 110,
+                fallbackMinTopMarginPx = 50,
+            ),
+        )
+        // With fallbackMinTopMarginPx=40, exact action-bar centering returns 49.
+        assertEquals(
+            49,
+            AppVaultLogic.computePickerNavSearchTopMarginPx(
+                currentTopMarginPx = 10,
+                actionBarHeightPx = 177,
+                actionBarPaddingTopPx = 31,
+                searchBarHeightPx = 110,
+                fallbackMinTopMarginPx = 40,
+            ),
+        )
+        // Already sufficient margin -> null
+        assertNull(
+            AppVaultLogic.computePickerNavSearchTopMarginPx(
+                currentTopMarginPx = 50,
+                actionBarHeightPx = 177,
+                actionBarPaddingTopPx = 31,
+                searchBarHeightPx = 110,
+                fallbackMinTopMarginPx = 40,
+            ),
+        )
+        // Missing action bar dimens -> falls back to fallbackMinTopMarginPx
+        assertEquals(
+            50,
+            AppVaultLogic.computePickerNavSearchTopMarginPx(
+                currentTopMarginPx = 10,
+                actionBarHeightPx = 0,
+                actionBarPaddingTopPx = 0,
+                searchBarHeightPx = 110,
+                fallbackMinTopMarginPx = 50,
+            ),
+        )
+    }
+
+    @Test
+    fun shouldRewriteTerminalToPhone_truthTable() {
+        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, shortcutEnabled = false, isShortcutRequest = false))
+        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, shortcutEnabled = true, isShortcutRequest = false))
+        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, shortcutEnabled = true, isShortcutRequest = true))
+        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, shortcutEnabled = true, isShortcutRequest = false))
+        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, shortcutEnabled = false, isShortcutRequest = true))
+    }
+
+    @Test
+    fun shouldFallbackToDefaultDisplayTransformer_handlesPhoneAndGridCards() {
+        assertFalse(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 0, hasAnyValidGridId = false, gridDisplayCount = 0))
+        assertFalse(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 5, hasAnyValidGridId = true, gridDisplayCount = 3))
+        assertTrue(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 5, hasAnyValidGridId = false, gridDisplayCount = 3))
+        assertTrue(AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(inputCardCount = 5, hasAnyValidGridId = true, gridDisplayCount = 0))
+    }
+
+    @Test
+    fun shouldSpanFullRowInPadGrid_checksServiceDirectAndSectionHeader() {
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = true, paidUnlockEnabled = false, itemViewType = null))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1002))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 1002))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1))
+    }
 }

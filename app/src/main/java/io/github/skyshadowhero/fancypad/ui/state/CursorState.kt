@@ -120,14 +120,25 @@ internal fun defaultColorsOf(preset: Int): Pair<Int, Int> = when (preset) {
 internal fun hex(color: Color): String = String.format("#%06X", color.toArgb() and 0xFFFFFF)
 
 /** 从远端偏好装载一组值（连接刚就绪时调用）。 */
-internal fun CursorUiState.loadFromPrefs() {
-    val p = RemoteConfig.prefs() ?: return
+internal fun CursorUiState.loadFromPrefs(): Boolean {
+    val p = RemoteConfig.prefs() ?: return false
     preset = p.getInt(PrefKeys.CURSOR_PRESET, PRESET_AOSP)
     scale = p.getInt(PrefKeys.CURSOR_SCALE, PrefKeys.CURSOR_SCALE_DEFAULT) / 100f
     val tk = themeKeyOf(preset) ?: "aosp"
     val dflt = defaultColorsOf(preset)
     fill = Color(p.getInt(PrefKeys.CURSOR_FILL_PREFIX + tk, dflt.first))
     stroke = Color(p.getInt(PrefKeys.CURSOR_STROKE_PREFIX + tk, dflt.second))
+    return true
+}
+
+/** 切换预设并载入该预设自身保存/默认的配色，避免上一个主题的颜色覆盖新主题。 */
+internal fun CursorUiState.selectPreset(id: Int) {
+    preset = id
+    val tk = themeKeyOf(id) ?: return
+    val dflt = defaultColorsOf(id)
+    val p = RemoteConfig.prefs()
+    fill = Color(p?.getInt(PrefKeys.CURSOR_FILL_PREFIX + tk, dflt.first) ?: dflt.first)
+    stroke = Color(p?.getInt(PrefKeys.CURSOR_STROKE_PREFIX + tk, dflt.second) ?: dflt.second)
 }
 
 /** 刷新「已导入的光标」统计（逐项选择用）。 */
@@ -197,11 +208,14 @@ internal fun CursorConnectionEffect() {
         while (true) {
             val ready = RemoteConfig.isReady
             if (ready != state.bound) {
-                state.bound = ready
                 if (ready) {
-                    state.loadFromPrefs()
-                    state.refreshImported()
-                    state.loadThemes()
+                    if (state.loadFromPrefs()) {
+                        state.bound = true
+                        state.refreshImported()
+                        state.loadThemes()
+                    }
+                } else {
+                    state.bound = false
                 }
             }
             delay(500)

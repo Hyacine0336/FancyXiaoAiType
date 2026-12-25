@@ -198,7 +198,7 @@ public final class EmbeddingRatioHooks {
                     L.INSTANCE.w("event=embedding_ratio_bounds_invalid min=" + min + " max=" + max);
                     return chain.proceed();
                 }
-                int clamped = Math.clamp(max, min, pos);
+                int clamped = Math.clamp(pos, min, max);
                 if (snapLogs.incrementAndGet() <= 6) {
                     L.INSTANCE.i("event=embedding_ratio_no_snap raw=" + pos + " clamped=" + clamped
                             + " min=" + min + " max=" + max);

@@ -20,6 +20,8 @@ internal object AppVaultLogic {
     const val CANONICAL_TABLET_SW_DP = 761
     const val PICKER_LAND_DESIGN_WIDTH_DP = 1150f
     const val PICKER_PORT_DESIGN_WIDTH_DP = 725f
+    const val DEFAULT_PICKER_NAV_SEARCH_FALLBACK_TOP_MARGIN_DP = 20f
+    const val SECTION_TITLE_VIEW_TYPE = 1002
 
     data class GridSpec(
         val contentWidth: Int,
@@ -205,4 +207,45 @@ internal object AppVaultLogic {
         val maxSafe = minOf(maxLand, maxPort).coerceAtLeast(0.75f)
         return scaleFactor.coerceAtMost(maxSafe)
     }
+
+    /**
+     * Align the left navigation search bar vertically with the right-pane action bar
+     * center on tablets where `sw679dp+` sets `pa_picker_search_bar_margin_top` to 4dp.
+     */
+    fun computePickerNavSearchTopMarginPx(
+        currentTopMarginPx: Int,
+        actionBarHeightPx: Int,
+        actionBarPaddingTopPx: Int,
+        searchBarHeightPx: Int,
+        fallbackMinTopMarginPx: Int,
+    ): Int? {
+        val safePadTop = actionBarPaddingTopPx.coerceAtLeast(0)
+        val target = if (actionBarHeightPx > 0 && searchBarHeightPx > 0) {
+            val innerH = (actionBarHeightPx - safePadTop).coerceAtLeast(0)
+            val center = safePadTop + innerH / 2
+            (center - searchBarHeightPx / 2).coerceAtLeast(fallbackMinTopMarginPx)
+        } else {
+            fallbackMinTopMarginPx
+        }
+        return target.takeIf { it > currentTopMarginPx }
+    }
+
+    fun shouldRewriteTerminalToPhone(
+        paidUnlockEnabled: Boolean,
+        shortcutEnabled: Boolean,
+        isShortcutRequest: Boolean,
+    ): Boolean = paidUnlockEnabled || (shortcutEnabled && isShortcutRequest)
+
+    fun shouldFallbackToDefaultDisplayTransformer(
+        inputCardCount: Int,
+        hasAnyValidGridId: Boolean,
+        gridDisplayCount: Int,
+    ): Boolean = inputCardCount > 0 && (!hasAnyValidGridId || gridDisplayCount <= 0)
+
+    fun shouldSpanFullRowInPadGrid(
+        isServiceDirectFragment: Boolean,
+        paidUnlockEnabled: Boolean,
+        itemViewType: Int?,
+    ): Boolean = isServiceDirectFragment ||
+        (paidUnlockEnabled && itemViewType == SECTION_TITLE_VIEW_TYPE)
 }

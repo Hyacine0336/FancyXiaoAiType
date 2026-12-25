@@ -1,0 +1,114 @@
+# 更新日志 / Changelog
+
+All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are documented in this file.
+本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+---
+
+## [1.3.3-Cyrene] - 2026-12-25
+
+### 中文
+
+#### 新增 (Added)
+- **解锁手机付费 / 趣味小部件（实验性，默认关闭）**：在「负一屏」设置页新增独立开关。开启后仅在 `com.miui.personalassistant` 进程内解锁手机端付费/趣味 MAML 小部件入口与已购清单图标：
+  - 通过 `ThreadLocal` 限定 `utils.s.C()` 作用域，仅在 `MamlConfigUtil.a()` 与 `PickerHomeFragment.setUpPaidRelateElementVisibility()` 期间生效，不修改全局系统属性，不影响平板控制中心、壁纸与桌面小部件尺寸；
+  - 将智能助理网络请求中的 `terminal` 重写为 `"phone"`，并在 `DisplayCardConverterManager` 对无 `gridId` 或被过滤为空的手机端卡片回退至 `DefaultDisplayTransformer`；
+  - 在平板双列网格中让 `viewType == 1002` 的分组标题占满整行；
+  - 说明：免费及已购买的手机 MAML 小部件可直接添加到平板桌面；新购买流程仍取决于平板端主题商店是否提供 `BuyWidget` 页面。
+
+#### 修复 (Fixed)
+- **智能助理添加小部件界面**：修复平板 `sw679dp+` 资源桶下左侧搜索栏 `topMargin` 仅 `4dp` 导致过于靠上的问题，改为与右侧标题栏垂直居中对齐（约 `19.6dp`）。
+- **平行视界分栏 (`EmbeddingRatioHooks`)**：修复 `Math.clamp(max, min, pos)` 参数顺序写反的问题，防止分隔线拖至下限以下时触发 `IllegalArgumentException` 崩溃。
+- **文件管理器 (`FileManagerHooks`)**：
+  - 修复 `itemViewAt` 反射调用不存在的 `getItemView()` 的问题，改为读取 `ViewHolder.itemView` 字段以恢复 Shift 区间多选；
+  - 拆分悬停遮罩与按下遮罩缓存（`learnedMask` / `learnedPressMask`），避免按下取色被悬停缓存覆盖；
+  - `showContextMenu` 重读偏好后重新检查总开关与右键开关状态。
+- **右键菜单 (`AppMenuHooks` / `GlassMenuOverlay`)**：
+  - 修复复用 `PopupWindow` 第二次打开时因 `presentedPopups` 未清理导致永久不可见的问题；
+  - 将 `preHide` 透明化限制在总开关开启且命中白名单时执行；
+  - 在回退路径与 `onHostPopupDismissed` 中补齐 `content.alpha = 1f` 与输入焦点恢复；
+  - 修复 `PixelCopy` 失败/异常及覆盖层销毁时的位图与引用泄漏。
+- **系统光标 (`CursorHooks` / `CursorPage` / `CursorState`)**：
+  - 使用强引用字段持有 `OnSharedPreferenceChangeListener` 防止被 GC 回收，并补齐 `cursor_enabled` 变更触发重载；
+  - 切换 AOSP / GoogleDot 等预设时载入对应预设自身的配色，避免上一个主题的颜色覆盖新主题；
+  - 修复 `uploadRaw` 在 `openRemoteFile` 返回 `null` 时误报成功的问题；
+  - 删除或清空主题时同步更新 `CURSOR_THEME_LABELS`。
+- **系统进程与热重载 (`XposedEntry` / `StylusSystemHooks` / `HyperViewScaleHooks` / `CaptionHooks`)**：
+  - 在 `Target.SYSTEM_PACKAGE` 分支补充 `ProcessNames.isSystemProcess(processName)` 守卫，消除 `com.android.systemui` 加载 `miuix.jar` 时误装系统 Hook 导致的报错与重试；
+  - 热重载路径补齐 `system_hyper_view_scale` 重装以及 `cursorHooks`、`fileManagerHooks` 的 `resetInstalled()`；
+  - `StylusSystemHooks.hookInputMethodInfoParcel` 改为加锁并在 `finally` 中恢复原值，避免永久修改 `system_server` 中的 `InputMethodInfo` 单例；
+  - `HyperViewScaleHooks.backgroundHandler` 改用 `ourLoader` 加载 `HyperViewBackgroundThread`；
+  - `CaptionHooks.addForceCloseButton` 在着色前增加非空判断并调用 `mutate()`，避免污染系统共享关闭图标资源。
+- **设置页与偏好读取 (`HookPrefs` / `App` / `ConfigLoader` / `HomePage` / `AppShell`)**：
+  - `HookPrefs.stylusWhitelist` 受 `stylusEnabled` 总开关门控；
+  - 修复 `gapLand` / `gapPort` / `cornerDp` 设为 `0dp` 后重启/重载被重置为默认值的问题；
+  - 仅在 `RemoteConfig.prefs()` 实际读回后才将 `uiState.loaded` / `cursorState.bound` 置为 `true`；
+  - 修正首页 `AppScope` 状态判定（`Caption`、`Ime`、`Parallel`、`AppMenu`）及 `AppShell` 尺寸过大提示的总开关门控。
+
+### English
+
+#### Added
+- **Unlock Phone Paid / Fun MAML Widgets (Experimental, Off by Default)**: Added a dedicated toggle under Negative Screen settings scoped strictly to `com.miui.personalassistant`:
+  - Uses a `ThreadLocal` guard on `utils.s.C()` limited to `MamlConfigUtil.a()` and `PickerHomeFragment.setUpPaidRelateElementVisibility()`, with zero global system property spoofing (Control Center, wallpaper, and desktop widget sizing remain untouched);
+  - Rewrites `terminal` to `"phone"` in `CommonParamsUtil` and falls back to `DefaultDisplayTransformer` in `DisplayCardConverterManager` for phone-format cards without a `gridId` or filtered to an empty grid result;
+  - Makes section headers (`viewType == 1002`) span the full row in the 2-column tablet picker grid;
+  - Note: Free and already-purchased phone MAML widgets can be added directly to the tablet desktop; initiating new purchases still requires phone ThemeManager if tablet ThemeManager lacks `BuyWidget`.
+
+#### Fixed
+- **Personal Assistant Widget Picker**: Fixed the left navigation search bar sitting too high near the top-left corner in `sw679dp+` buckets (`topMargin = 4dp`), aligning it vertically with the right-pane action bar (`~19.6dp`).
+- **Parallel Split Ratio (`EmbeddingRatioHooks`)**: Fixed inverted `Math.clamp(max, min, pos)` arguments to prevent `IllegalArgumentException` when dragging the divider below minimum.
+- **File Manager (`FileManagerHooks`)**:
+  - Fixed `itemViewAt` calling nonexistent `getItemView()`, reading `ViewHolder.itemView` instead to restore Shift range selection;
+  - Separated pressed and hover mask caches (`learnedMask` / `learnedPressMask`);
+  - Re-checked `fileManagerEnabled` and `fileManagerRightClick` immediately after `HookPrefs.rebind` in `showContextMenu`.
+- **Context Menu (`AppMenuHooks` / `GlassMenuOverlay`)**:
+  - Fixed reused `PopupWindow` becoming permanently invisible on subsequent opens by clearing `presentedPopups` / `presentingPopups` on dismiss;
+  - Gated `preHide` transparency on `appMenuEnabled` and allowlist checks;
+  - Restored `content.alpha = 1f` and input focus on fallback paths and dismiss;
+  - Recycled `Bitmap` on `PixelCopy` failures and cleared `backdrop` / `entries` / `dismissListener` in `GlassMenuOverlay.destroy()`.
+- **System Cursor (`CursorHooks` / `CursorPage` / `CursorState`)**:
+  - Retained a strong reference to `OnSharedPreferenceChangeListener` to prevent GC loss and included `cursor_enabled` in its reload filter;
+  - Added `selectPreset()` so switching between AOSP and GoogleDot reloads each preset's own saved/default colors;
+  - Fixed `uploadRaw` reporting success when `openRemoteFile` returns `null`;
+  - Kept `CURSOR_THEME_LABELS` synchronized on theme delete and clear.
+- **System Hooks & Hot Reload (`XposedEntry` / `StylusSystemHooks` / `HyperViewScaleHooks` / `CaptionHooks`)**:
+  - Guarded `Target.SYSTEM_PACKAGE` with `ProcessNames.isSystemProcess(processName)`, eliminating spurious system hook failures and retries inside `com.android.systemui`;
+  - Added `system_hyper_view_scale` reinstall on `SYSTEM_PACKAGE` and `resetInstalled()` calls for `cursorHooks` and `fileManagerHooks` during hot reload;
+  - Restored `InputMethodInfo.mSupportsStylusHandwriting` in a `synchronized` `finally` block inside `StylusSystemHooks.hookInputMethodInfoParcel`;
+  - Loaded `HyperViewBackgroundThread` with `ourLoader` in `HyperViewScaleHooks`;
+  - Added null check and `.mutate()` before tinting the force-close icon in `CaptionHooks`.
+- **Settings UI & Prefs (`HookPrefs` / `App` / `ConfigLoader` / `HomePage` / `AppShell`)**:
+  - Gated `HookPrefs.stylusWhitelist` under `stylusEnabled`;
+  - Fixed `0dp` values for `gapLand`, `gapPort`, and `cornerDp` reverting to defaults on reload;
+  - Set `uiState.loaded` / `cursorState.bound` to `true` only after prefs actually load;
+  - Corrected `HomePage` `AppScope` status/process matching (`Caption`, `Ime`, `Parallel`, `AppMenu`) and gated `AppShell` oversized dimension warnings under `virtualKbEnabled`.
+
+---
+
+## [1.3.2-Cyrene] - 2026-12-25
+
+### 中文
+- **修复**：平板 `sw854dp`（如 `2136x3200 @ 400dpi`）落入小米非平板资源桶 `sw845dp` 导致添加小部件界面宽度收缩至 `392dp` 且缩放异常的问题，通过 `Activity.attachBaseContext` 与 `onConfigurationChanged` 将 `smallestScreenWidthDp` 规范化至 `sw761dp`。
+- **修复**：夹紧 `DensityScaleUtil#b(float)` 的缩放系数，防止选择器内容超出物理屏幕。
+- **适配**：兼容个人助理 `25.41.97.00` 混淆变更，补充 `CardSpanUtil`（`picker.util.g`）、`DragStackController`（`homepage.cell.drag.x`）、`MamlEditFragment`（`F(String)`）与 `BottomSheetBehavior` 宽高字段动态解析。
+
+### English
+- **Fixed**: Normalized tablet `smallestScreenWidthDp` hole buckets (such as `sw854dp` falling into `sw845dp`) to `sw761dp` in `Activity.attachBaseContext` and `onConfigurationChanged`, eliminating widget picker misalignment and overscaling.
+- **Fixed**: Clamped `DensityScaleUtil#b(float)` scale factor so picker layouts stay within physical screen bounds.
+- **Changed**: Added version-resilient resolution for Personal Assistant `25.41.97.00` renamed targets (`CardSpanUtil`, `DragStackController`, `MamlEditFragment`, and `BottomSheetBehavior`).
+
+---
+
+## [1.3.1-Cyrene] - 2026-12-25
+
+### 中文
+- **修复**：统一 `HookPrefs` 中 `home*` 偏好的总开关门控，修复 `RemoteConfig` 服务绑定重放写入队列的 Bug，修正 `DesktopPage` 与 `HomePage` 状态同步。
+- **优化**：重构 `AppVaultHooks`（选择器活跃状态与 span 隔离、短边网格计算、幂等半高预览、安装汇总日志），抽离 `AppVaultLogic` 并补充 JVM 单元测试。
+- **新增**：添加 GitHub Actions 远端构建与 Release 自动发布工作流（`.github/workflows/release.yml`）。
+
+### English
+- **Fixed**: Gated all `home*` getters in `HookPrefs` under `homeUnlockEnabled`, fixed `RemoteConfig` pending-write replay on bind, and synced `DesktopPage` / `HomePage` scope state.
+- **Changed**: Refactored `AppVaultHooks` with picker span isolation, short-edge grid calculation, idempotent half-preview resizing, and diagnostic install summary; extracted `AppVaultLogic` with JVM unit tests.
+- **Added**: Added automated GitHub Actions build and Release workflow (`.github/workflows/release.yml`).

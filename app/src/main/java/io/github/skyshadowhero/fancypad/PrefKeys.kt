@@ -818,6 +818,13 @@ object PrefKeys {
     const val HOME_ASSISTANT_LAYOUT_FIT_DEFAULT = true
 
     /**
+     * 「解锁手机付费小部件」：仅在智能助理内解锁手机端付费/趣味小部件入口与已购清单（默认关）。
+     * 不修改全局系统属性，不影响平板控制中心、壁纸与系统小部件尺寸。
+     */
+    const val HOME_PAID_WIDGET_UNLOCK = "home_paid_widget_unlock"
+    const val HOME_PAID_WIDGET_UNLOCK_DEFAULT = false
+
+    /**
      * 负一屏小部件缩放（%）。
      *
      * 100% 是平板优化后的默认大小；可调小或放大（50%–200%）。

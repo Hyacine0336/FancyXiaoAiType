@@ -96,8 +96,42 @@ jobs:
           name: FancyPad-${{ env.TAG_NAME }}
           path: release-out/FancyPad-*.apk
 
-      - name: Publish GitHub Release
+      - name: Extract release notes from CHANGELOG.md
         if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          python3 - <<'PY'
+          import os, re
+          tag = os.environ["TAG_NAME"]
+          path = "CHANGELOG.md"
+          out = "release-out/RELEASE_NOTES.md"
+          if os.path.exists(path):
+              with open(path, "r", encoding="utf-8") as f:
+                  text = f.read()
+              m = re.search(rf"^## \[{re.escape(tag)}\][^\n]*\n(.*?)(?=^## \[|\Z)", text, flags=re.M | re.S)
+              if m and m.group(1).strip():
+                  with open(out, "w", encoding="utf-8") as f:
+                      f.write(m.group(1).strip() + "\n")
+                  with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+                      env.write("HAS_CHANGELOG=true\n")
+                  print(f"Extracted release notes for {tag} ({len(m.group(1))} chars)")
+              else:
+                  print(f"No CHANGELOG.md entry found for {tag}; using auto-generated notes.")
+          else:
+              print("CHANGELOG.md not found; using auto-generated notes.")
+          PY
+
+      - name: Publish GitHub Release (with CHANGELOG.md)
+        if: startsWith(github.ref, 'refs/tags/') && env.HAS_CHANGELOG == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ env.TAG_NAME }}
+          files: release-out/FancyPad-*.apk
+          body_path: release-out/RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+
+      - name: Publish GitHub Release (auto-generated fallback)
+        if: startsWith(github.ref, 'refs/tags/') && env.HAS_CHANGELOG != 'true'
         uses: softprops/action-gh-release@v2
         with:
           name: ${{ env.TAG_NAME }}

@@ -314,6 +314,9 @@ internal class GlassMenuOverlay(private val hostView: View) {
         runCatching { hostView.removeOnAttachStateChangeListener(detachListener) }
         owner?.destroy()
         owner = null
+        backdrop = null
+        entries = emptyList()
+        dismissListener = null
         L.i("event=glassmenu_destroy")
     }
 

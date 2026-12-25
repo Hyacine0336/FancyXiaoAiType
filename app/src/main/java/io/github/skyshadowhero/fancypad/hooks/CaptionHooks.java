@@ -744,8 +744,11 @@ public final class CaptionHooks {
         View icon = new View(ctx);
         // 同一个 × 矢量，整体染红 —— 比自绘更贴近原图标（外框那道浅描边也会一起变红）
         Drawable cross = loadCloseIcon(ctx, closeIconId);
-        cross.setTint(FORCE_CLOSE_RED);
-        icon.setBackground(cross);
+        if (cross != null) {
+            cross = cross.mutate();
+            cross.setTint(FORCE_CLOSE_RED);
+            icon.setBackground(cross);
+        }
         button.addView(icon, new FrameLayout.LayoutParams(-2, -2));
         button.setContentDescription("彻底关闭");
         button.setFocusable(true);

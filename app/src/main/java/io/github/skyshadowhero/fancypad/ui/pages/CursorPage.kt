@@ -180,7 +180,7 @@ private fun LazyListScope.presetSection(
                     title = p.label,
                     summary = p.link.ifEmpty { null },
                     selected = state.preset == p.id,
-                    onClick = { state.preset = p.id },
+                    onClick = { state.selectPreset(p.id) },
                     startAction = if (rowThumb != null) {
                         { ThemeThumb(rowThumb) }
                     } else null,
@@ -294,11 +294,13 @@ fun CursorImportPage(
                 }
                 RemoteConfig.edit { e ->
                     e.putString(PrefKeys.CURSOR_THEMES, "")
+                    e.putString(PrefKeys.CURSOR_THEME_LABELS, "")
                     e.putInt(PrefKeys.CURSOR_PRESET, PRESET_AOSP)
                 }
                 withContext(Dispatchers.Main) {
                     state.refreshImported()
                     state.themes = emptyList()
+                    state.labels = emptyList()
                     state.thumbs = emptyMap()
                     state.preset = PRESET_AOSP
                     state.message = "已清空全部导入主题"
@@ -329,8 +331,22 @@ fun CursorImportPage(
                             .forEach { RemoteConfig.deleteRemoteFile(it) }
                     }
                 }
+                val idx = state.themes.indexOf(theme)
+                val newThemes = if (idx >= 0) {
+                    state.themes.filterIndexed { i, _ -> i != idx }
+                } else {
+                    state.themes.filter { it != theme }
+                }
+                val newLabels = if (idx >= 0) {
+                    state.themes.indices
+                        .filter { it != idx }
+                        .map { state.labels.getOrNull(it) ?: "" }
+                } else {
+                    state.labels
+                }
                 RemoteConfig.edit { e ->
-                    e.putString(PrefKeys.CURSOR_THEMES, state.themes.filter { it != theme }.joinToString("|"))
+                    e.putString(PrefKeys.CURSOR_THEMES, newThemes.joinToString("|"))
+                    e.putString(PrefKeys.CURSOR_THEME_LABELS, newLabels.joinToString("|"))
                     e.putInt(PrefKeys.CURSOR_PRESET, PRESET_AOSP)
                 }
                 withContext(Dispatchers.Main) {
@@ -453,8 +469,9 @@ private fun ThemeThumb(bitmap: ImageBitmap) {
  * 将来若恢复整包导入可直接复用。
  */
 private fun uploadRaw(suffix: String, png: ByteArray): Boolean = try {
-    RemoteConfig.openRemoteFile("cust_$suffix.png")?.use { pfd: ParcelFileDescriptor ->
-        FileOutputStream(pfd.fileDescriptor).use { it.write(png) }
+    val pfd = RemoteConfig.openRemoteFile("cust_$suffix.png") ?: return false
+    pfd.use { fd: ParcelFileDescriptor ->
+        FileOutputStream(fd.fileDescriptor).use { it.write(png) }
     }
     true
 } catch (t: Throwable) {

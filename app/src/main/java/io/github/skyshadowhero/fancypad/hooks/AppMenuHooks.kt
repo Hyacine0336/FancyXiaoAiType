@@ -176,7 +176,11 @@ class AppMenuHooks(private val module: XposedInterface) {
                     val preHide = runCatching {
                         val popup = chain.getThisObject() as? PopupWindow
                         val content = popup?.contentView
-                        if (content != null && isTargetMenuContent(content)) {
+                        if (content != null &&
+                            HookPrefs.appMenuEnabled() &&
+                            HookPrefs.appMenuAppAllowed(content.context.packageName) &&
+                            isTargetMenuContent(content)
+                        ) {
                             content.alpha = 0f
                             true
                         } else {
@@ -207,7 +211,11 @@ class AppMenuHooks(private val module: XposedInterface) {
                     val preHide = runCatching {
                         val popup = chain.getThisObject() as? PopupWindow
                         val content = popup?.contentView
-                        if (content != null && isTargetMenuContent(content)) {
+                        if (content != null &&
+                            HookPrefs.appMenuEnabled() &&
+                            HookPrefs.appMenuAppAllowed(content.context.packageName) &&
+                            isTargetMenuContent(content)
+                        ) {
                             content.alpha = 0f
                             true
                         } else {
@@ -355,6 +363,14 @@ class AppMenuHooks(private val module: XposedInterface) {
     private fun onHostPopupDismissed(popup: PopupWindow) {
         synchronized(pendingPresentations) {
             pendingPresentations.remove(popup)?.cancel()
+        }
+        synchronized(presentedPopups) { presentedPopups.remove(popup) }
+        synchronized(presentingPopups) { presentingPopups.remove(popup) }
+        runCatching {
+            val content = popup.contentView
+            content?.alpha = 1f
+            content?.rootView?.alpha = 1f
+            if (content != null) setHostInputEnabled(content, true)
         }
         val overlay = synchronized(popupOverlays) { popupOverlays.remove(popup) }
         if (overlay != null) {
@@ -642,6 +658,7 @@ class AppMenuHooks(private val module: XposedInterface) {
                         // 之前只在 presentMenu 里关掉过输入/焦点（setHostInputEnabled），
                         // 只恢复 alpha 会得到「菜单看得见但点不动」，必须一起打开。
                         hostDecor?.alpha = 1f
+                        content.alpha = 1f
                         setHostInputEnabled(content, true)
                     }
                 },
@@ -661,6 +678,8 @@ class AppMenuHooks(private val module: XposedInterface) {
             synchronized(presentingPopups) { presentingPopups.remove(popup) }
             if (!popup.isShowing) {
                 hostDecor?.alpha = 1f
+                content.alpha = 1f
+                setHostInputEnabled(content, true)
             } else {
                 openGlassMenu(
                     popup = popup,
@@ -709,11 +728,19 @@ class AppMenuHooks(private val module: XposedInterface) {
                 activity.window,
                 bitmap,
                 { result ->
-                    if (result == PixelCopy.SUCCESS) finish(bitmap) else finish(null)
+                    if (result == PixelCopy.SUCCESS) {
+                        finish(bitmap)
+                    } else {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                        finish(null)
+                    }
                 },
                 main,
             )
-        }.onFailure { finish(null) }
+        }.onFailure {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            finish(null)
+        }
         // 超时兜底：截不到就用不透明玻璃，绝不让菜单等在那里。
         main.postDelayed({ finish(null) }, 220L)
     }
@@ -762,6 +789,7 @@ class AppMenuHooks(private val module: XposedInterface) {
         )
         if (!opened) {
             hostDecor?.alpha = 1f
+            content.alpha = 1f
             setHostInputEnabled(content, true)
             return
         }

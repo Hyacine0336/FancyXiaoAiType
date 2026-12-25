@@ -159,7 +159,7 @@ class HyperViewScaleHooks(private val module: XposedModule) {
         // 2) 先 hook 再实例化：mIsFeatureSupported 是构造时算的 final 字段
         hookCheckFeatureSupport(ourLoader, CLS_REMOTE_MANAGER, "hvs_app_check")
         hookBooleanMethod(managerCls, "isFeatureEnable", "hvs_app_enable")
-        hookAnimHandler(managerCls, backgroundHandler())
+        hookAnimHandler(managerCls, backgroundHandler(ourLoader))
         hookStartActivity(managerCls)
 
         val instance = managerCls.getDeclaredConstructor().newInstance()
@@ -470,9 +470,9 @@ class HyperViewScaleHooks(private val module: XposedModule) {
      * 优先用 jar 里的 `HyperViewBackgroundThread`（和 ROM 同一个线程模型），拿不到就自己起一个
      * 带 Looper 的 HandlerThread —— 这只会让 `PixelCopy` 的回调换个线程，不影响正确性。
      */
-    private fun backgroundHandler(): Handler {
+    private fun backgroundHandler(ourLoader: ClassLoader): Handler {
         return try {
-            val cls = Class.forName(CLS_BG_THREAD, false, null as ClassLoader?)
+            val cls = Class.forName(CLS_BG_THREAD, false, ourLoader)
             cls.getDeclaredMethod("getHandler").apply { isAccessible = true }.invoke(null) as Handler
         } catch (_: Throwable) {
             Handler(HandlerThread("hvs-capture").apply { start() }.looper)

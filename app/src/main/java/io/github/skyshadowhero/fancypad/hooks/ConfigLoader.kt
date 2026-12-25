@@ -111,10 +111,12 @@ object ConfigLoader {
                     getBoolean(PrefKeys.VIRTUAL_KB_ENABLED, PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT)
                 }.getOrDefault(PrefKeys.VIRTUAL_KB_ENABLED_DEFAULT),
                 gapEnabled = p.runCatching { getBoolean(PrefKeys.GAP_ENABLED, false) }.getOrDefault(false),
-                gapLand = p.runCatching { getFloat(PrefKeys.GAP_LAND, 0f) }.getOrDefault(0f)
-                    .takeIf { it > 0f } ?: PrefKeys.GAP_DEFAULT_LAND,
-                gapPort = p.runCatching { getFloat(PrefKeys.GAP_PORT, 0f) }.getOrDefault(0f)
-                    .takeIf { it > 0f } ?: PrefKeys.GAP_DEFAULT_PORT,
+                gapLand = p.runCatching { getFloat(PrefKeys.GAP_LAND, PrefKeys.GAP_DEFAULT_LAND) }
+                    .getOrDefault(PrefKeys.GAP_DEFAULT_LAND)
+                    .takeIf { it >= 0f && it.isFinite() } ?: PrefKeys.GAP_DEFAULT_LAND,
+                gapPort = p.runCatching { getFloat(PrefKeys.GAP_PORT, PrefKeys.GAP_DEFAULT_PORT) }
+                    .getOrDefault(PrefKeys.GAP_DEFAULT_PORT)
+                    .takeIf { it >= 0f && it.isFinite() } ?: PrefKeys.GAP_DEFAULT_PORT,
                 cornerEnabled = p.runCatching { getBoolean(PrefKeys.CORNER_ENABLED, false) }.getOrDefault(false),
                 cornerDp = p.runCatching { getFloat(PrefKeys.CORNER_DP, PrefKeys.CORNER_DEFAULT) }
                     .getOrDefault(PrefKeys.CORNER_DEFAULT),

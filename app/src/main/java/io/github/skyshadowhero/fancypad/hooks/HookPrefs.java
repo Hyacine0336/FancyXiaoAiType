@@ -91,6 +91,8 @@ public final class HookPrefs {
     /** 负一屏「快捷功能」入口解锁开关（智能助理进程读取）。 */
     private static volatile boolean homeShortcutEntryEnabled =
             PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT;
+    private static volatile boolean homePaidWidgetUnlock =
+            PrefKeys.HOME_PAID_WIDGET_UNLOCK_DEFAULT;
     /** 手机版智能助理布局适配开关（智能助理进程读取）。 */
     private static volatile boolean homeAssistantLayoutFit =
             PrefKeys.HOME_ASSISTANT_LAYOUT_FIT_DEFAULT;
@@ -308,6 +310,12 @@ public final class HookPrefs {
             homeShortcutEntryEnabled = p.getBoolean(
                     PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED,
                     PrefKeys.HOME_SHORTCUT_ENTRY_ENABLED_DEFAULT);
+        } catch (Throwable ignored) {
+        }
+        try {
+            homePaidWidgetUnlock = p.getBoolean(
+                    PrefKeys.HOME_PAID_WIDGET_UNLOCK,
+                    PrefKeys.HOME_PAID_WIDGET_UNLOCK_DEFAULT);
         } catch (Throwable ignored) {
         }
         try {
@@ -591,7 +599,7 @@ public final class HookPrefs {
      */
     public static boolean stylusWhitelist(XposedInterface module) {
         refreshIfStale(module, STYLUS_REFRESH_MS);
-        return stylusWhitelist;
+        return stylusEnabled && stylusWhitelist;
     }
 
     // ---- 随手写 · 笔迹显示（输入法进程的画布读这些） ----
@@ -683,6 +691,10 @@ public final class HookPrefs {
 
     public static boolean homeAssistantLayoutFit() {
         return homeUnlockEnabled && homeAssistantLayoutFit;
+    }
+
+    public static boolean homePaidWidgetUnlock() {
+        return homeUnlockEnabled && homePaidWidgetUnlock;
     }
 
     /** 小部件缩放（%），夹在 UI 同款区间内。 */

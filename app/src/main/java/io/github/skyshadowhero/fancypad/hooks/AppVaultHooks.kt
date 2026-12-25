@@ -106,6 +106,12 @@ class AppVaultHooks(private val module: XposedInterface) {
         const val QUICK_FUNCTION_CARD_TYPE = 16
         const val PAGING_SPAN_SIZE_LOOKUP_CLASS =
             $$"com.miui.personalassistant.picker.core.page.BasicPagingListFragment$d"
+        const val MAML_CONFIG_UTIL_CLASS =
+            "com.miui.personalassistant.maml.util.MamlConfigUtil"
+        const val PA_APPLICATION_CLASS = "com.miui.personalassistant.PAApplication"
+        const val THEME_MANAGER_PACKAGE = "com.android.thememanager"
+        const val MIUI_HOME_PACKAGE = "com.miui.home"
+        const val META_SUPPORT_PAID_WIDGET = "supportPaidWidget"
     }
 
     @Volatile
@@ -113,6 +119,15 @@ class AppVaultHooks(private val module: XposedInterface) {
 
     /** 标记当前线程正在构造「快捷功能」页请求，供网络拦截器替换 terminal。 */
     private val shortcutPageRequest = ThreadLocal<Boolean>()
+
+    /** 仅在 MamlConfigUtil.a / setUpPaidRelateElementVisibility 作用域内临时让 utils.s.C() 返回 true。 */
+    private val paidWidgetPhoneOverride = ThreadLocal<Boolean>()
+
+    @Volatile
+    private var cachedPadCheck: Method? = null
+
+    @Volatile
+    private var lastNavSearchTopMargin = -1
 
     private class CellFields(
         val cellWidth: Field,
@@ -384,6 +399,12 @@ class AppVaultHooks(private val module: XposedInterface) {
 
         // 11) 夹紧 DensityScaleUtil.b(float) 的放大系数，避免选择器内容超出屏幕。
         if (hookPickerDensityScale(cl)) markInstalled("PickerDensityScale") else markFailed("PickerDensityScale")
+
+        // 12) 修正添加小部件界面左侧搜索栏在 sw679dp+ 桶下 topMargin=4dp 导致偏高的问题。
+        if (hookPickerNavSearchMargin(cl)) markInstalled("PickerNavSearchMargin") else markFailed("PickerNavSearchMargin")
+
+        // 13) 可选解锁手机端付费/趣味 MAML 小部件入口与已购清单，不改全局系统属性。
+        if (hookPaidWidgets(cl)) markInstalled("PaidWidgets") else markFailed("PaidWidgets")
 
         if (ok > 0) installed = true
         L.i(
@@ -1500,13 +1521,14 @@ class AppVaultHooks(private val module: XposedInterface) {
         }.onFailure { L.e("event=appvault_shortcut_page_request_hook_failed", it) }
 
         runCatching {
-            val cls = cl.loadClass(NET_COMMON_PARAMS_CLASS)
+            val cls = resolveCommonParamsClass(cl)
+                ?: error("$NET_COMMON_PARAMS_CLASS not found")
             val buildEnv = cls.declaredMethods.firstOrNull {
                 it.name == "a" && Modifier.isStatic(it.modifiers) &&
                     it.parameterCount == 2 &&
                     it.parameterTypes[0] == Context::class.java &&
                     it.parameterTypes[1] == String::class.java
-            } ?: error("$NET_COMMON_PARAMS_CLASS.a(Context, String) not found")
+            } ?: error("${cls.name}.a(Context, String) not found")
             module.hook(buildEnv)
                 .setId("appvault_shortcut_env_signal")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
@@ -1514,18 +1536,22 @@ class AppVaultHooks(private val module: XposedInterface) {
                     val result = chain.proceed()
                     try {
                         runCatching {
-                            if (HookPrefs.homeShortcutEntryEnabled() && isPad() &&
-                                shortcutPageRequest.get() == true
+                            HookPrefs.refreshAppVault(module)
+                            if (isPad() && AppVaultLogic.shouldRewriteTerminalToPhone(
+                                    paidUnlockEnabled = HookPrefs.homePaidWidgetUnlock(),
+                                    shortcutEnabled = HookPrefs.homeShortcutEntryEnabled(),
+                                    isShortcutRequest = shortcutPageRequest.get() == true,
+                                )
                             ) {
                                 val json = result as? org.json.JSONObject
                                 val oldTerminal = json?.optString("terminal")
                                 if (json != null && oldTerminal != "phone") {
                                     json.put("terminal", "phone")
+                                    L.i(
+                                        "event=appvault_shortcut_env " +
+                                            "oldTerminal=$oldTerminal newTerminal=phone",
+                                    )
                                 }
-                                L.i(
-                                    "event=appvault_shortcut_env " +
-                                        "oldTerminal=$oldTerminal newTerminal=phone",
-                                )
                             }
                         }.onFailure { L.e("event=appvault_shortcut_env_failed", it) }
                     } finally {
@@ -1542,6 +1568,8 @@ class AppVaultHooks(private val module: XposedInterface) {
         //    （无 gridId），会被整批丢弃为 displayCount=0。这里把 cardType=16 的
         //    列表改交给 DefaultDisplayTransformer 分组（4 个一组），再走
         //    QuickFunctionCardConverter → cardType=38。
+        //    开启「解锁手机付费小部件」时，对同样无 gridId 或被丢弃成空列表的
+        //    手机端卡片也回退到 DefaultDisplayTransformer。
         runCatching {
             val cls = cl.loadClass(DISPLAY_CARD_MANAGER_CLASS)
             val transform = cls.declaredMethods.firstOrNull {
@@ -1556,10 +1584,18 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setId("appvault_shortcut_transform")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    var handled: Any? = null
+                    val list = chain.getArg(0) as? List<*>
+                    val cache = chain.getArg(1) as? Boolean ?: false
+                    fun runDefaultTransformer(): Any? {
+                        if (list.isNullOrEmpty()) return null
+                        val transformer = transformerCls.getDeclaredConstructor().newInstance()
+                        transformerCls.getField("a").setBoolean(transformer, cache)
+                        return transformerCls.getMethod("a", List::class.java)
+                            .invoke(transformer, list)
+                    }
                     if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                        var quickHandled: Any? = null
                         runCatching {
-                            val list = chain.getArg(0) as? List<*>
                             val quickOnly = !list.isNullOrEmpty() && list.all {
                                 it != null && runCatching {
                                     it.javaClass.getMethod("getCardType")
@@ -1567,20 +1603,42 @@ class AppVaultHooks(private val module: XposedInterface) {
                                 }.getOrDefault(false)
                             }
                             if (quickOnly) {
-                                val cache = chain.getArg(1) as? Boolean ?: false
-                                val transformer = transformerCls.getDeclaredConstructor().newInstance()
-                                transformerCls.getField("a").setBoolean(transformer, cache)
-                                val transformed = transformerCls
-                                    .getMethod("a", List::class.java)
-                                    .invoke(transformer, list)
+                                val transformed = runDefaultTransformer()
                                 if (transformed != null) {
                                     L.i("event=appvault_shortcut_transform cards=${list.size}")
-                                    handled = transformed
+                                    quickHandled = transformed
                                 }
                             }
                         }.onFailure { L.e("event=appvault_shortcut_transform_failed", it) }
+                        if (quickHandled != null) return@intercept quickHandled
                     }
-                    handled ?: chain.proceed()
+                    val result = chain.proceed()
+                    if (HookPrefs.homePaidWidgetUnlock() && isPad() && !list.isNullOrEmpty()) {
+                        runCatching {
+                            val hasValidGridId = list.any { card ->
+                                card != null && runCatching {
+                                    (card.javaClass.getMethod("getGridId").invoke(card) as? Int ?: -1) >= 0
+                                }.getOrDefault(false)
+                            }
+                            val displayListField = result?.javaClass?.declaredFields?.firstOrNull {
+                                List::class.java.isAssignableFrom(it.type)
+                            }?.apply { isAccessible = true }
+                            val displayCount = (displayListField?.get(result) as? List<*>)?.size ?: 0
+                            if (AppVaultLogic.shouldFallbackToDefaultDisplayTransformer(
+                                    inputCardCount = list.size,
+                                    hasAnyValidGridId = hasValidGridId,
+                                    gridDisplayCount = displayCount,
+                                )
+                            ) {
+                                val transformed = runDefaultTransformer()
+                                if (transformed != null) {
+                                    L.i("event=appvault_paid_display_fallback cards=${list.size} hasGrid=$hasValidGridId")
+                                    return@intercept transformed
+                                }
+                            }
+                        }.onFailure { L.e("event=appvault_paid_display_fallback_failed", it) }
+                    }
+                    result
                 }
             hooked++
             L.i("event=appvault_hook_installed target=DisplayCardConverterManager")
@@ -1615,11 +1673,29 @@ class AppVaultHooks(private val module: XposedInterface) {
                 .setId("appvault_shortcut_span")
                 .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
                 .intercept { chain ->
-                    if (HookPrefs.homeShortcutEntryEnabled() && isPad()) {
+                    val paidEnabled = HookPrefs.homePaidWidgetUnlock()
+                    if ((HookPrefs.homeShortcutEntryEnabled() || paidEnabled) && isPad()) {
                         val owner = runCatching {
                             fragmentField.get(chain.thisObject)
                         }.getOrNull()
-                        if (owner != null && owner.javaClass.name == PICKER_SERVICE_DIRECT_FRAGMENT_CLASS) {
+                        val isServiceDirect = owner?.javaClass?.name == PICKER_SERVICE_DIRECT_FRAGMENT_CLASS
+                        val itemViewType = if (!isServiceDirect && paidEnabled && owner != null) {
+                            val pos = chain.getArg(0) as? Int ?: -1
+                            if (pos >= 0) {
+                                runCatching {
+                                    val adapter = findFieldInHierarchy(owner.javaClass, "mWrapperAdapter")
+                                        ?.get(owner)
+                                    adapter?.javaClass?.getMethod("getItemViewType", Int::class.javaPrimitiveType)
+                                        ?.invoke(adapter, pos) as? Int
+                                }.getOrNull()
+                            } else null
+                        } else null
+                        if (owner != null && AppVaultLogic.shouldSpanFullRowInPadGrid(
+                                isServiceDirectFragment = isServiceDirect,
+                                paidUnlockEnabled = paidEnabled,
+                                itemViewType = itemViewType,
+                            )
+                        ) {
                             return@intercept AppVaultLogic.resolveShortcutRowSpan(
                                 resolveGridSpanCount(owner),
                             )
@@ -1630,6 +1706,260 @@ class AppVaultHooks(private val module: XposedInterface) {
             hooked++
             L.i("event=appvault_hook_installed target=PagingSpanSizeLookup")
         }.onFailure { L.e("event=appvault_shortcut_span_hook_failed", it) }
+
+        return hooked > 0
+    }
+
+    private fun isPadDevice(cl: ClassLoader): Boolean {
+        val padCheck = cachedPadCheck ?: runCatching {
+            cl.loadClass(DEVICE_UTIL_CLASS).getMethod("B").also { cachedPadCheck = it }
+        }.getOrNull()
+        return if (padCheck != null) {
+            runCatching { padCheck.invoke(null) as? Boolean ?: false }.getOrDefault(false)
+        } else {
+            Resources.getSystem().configuration.smallestScreenWidthDp >= 600
+        }
+    }
+
+    private fun resolveCommonParamsClass(cl: ClassLoader): Class<*>? {
+        runCatching { return cl.loadClass(NET_COMMON_PARAMS_CLASS) }
+        val pkg = "com.miui.personalassistant.network.util."
+        for (ch in 'a'..'z') {
+            val cls = runCatching { cl.loadClass("$pkg$ch") }.getOrNull() ?: continue
+            val matches = cls.declaredMethods.any {
+                Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == Context::class.java &&
+                    it.parameterTypes[1] == String::class.java &&
+                    it.returnType == org.json.JSONObject::class.java
+            }
+            if (matches) return cls
+        }
+        return null
+    }
+
+    private fun hookPickerNavSearchMargin(cl: ClassLoader): Boolean {
+        return runCatching {
+            val cls = cl.loadClass(PICKER_NAV_FRAGMENT_CLASS)
+            var hooked = 0
+
+            val onViewCreated = cls.declaredMethods.firstOrNull {
+                it.name == "onViewCreated" &&
+                    it.parameterCount == 2 &&
+                    it.parameterTypes[0] == View::class.java
+            }
+            if (onViewCreated != null) {
+                module.hook(onViewCreated)
+                    .setId("appvault_picker_nav_search_create")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        runCatching {
+                            adjustPickerNavSearchMargin(
+                                chain.thisObject,
+                                chain.getArg(0) as? View,
+                            )
+                        }.onFailure { L.e("event=appvault_picker_nav_search_create_failed", it) }
+                        result
+                    }
+                hooked++
+            }
+
+            val updateMargin = cls.declaredMethods.firstOrNull {
+                it.name == "updateSearchMargin" && it.parameterCount == 0
+            }?.apply { isAccessible = true }
+            if (updateMargin != null) {
+                module.hook(updateMargin)
+                    .setId("appvault_picker_nav_search_margin")
+                    .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                    .intercept { chain ->
+                        val result = chain.proceed()
+                        runCatching {
+                            adjustPickerNavSearchMargin(chain.thisObject, null)
+                        }.onFailure { L.e("event=appvault_picker_nav_search_margin_failed", it) }
+                        result
+                    }
+                hooked++
+            }
+
+            if (hooked == 0) error("No PickerNavFragment search margin hooks found")
+            L.i("event=appvault_hook_installed target=PickerNavSearchMargin hooks=$hooked")
+            true
+        }.getOrElse {
+            L.e("event=appvault_picker_nav_search_margin_hook_failed", it)
+            false
+        }
+    }
+
+    private fun adjustPickerNavSearchMargin(fragment: Any?, rootView: View?) {
+        if (fragment == null) return
+        HookPrefs.refreshAppVault(module)
+        if (!HookPrefs.homeAssistantLayoutFit()) return
+        val searchView = (findFieldInHierarchy(fragment.javaClass, "mSearch")?.get(fragment) as? View)
+            ?: rootView?.let { root ->
+                val id = root.resources.getIdentifier(
+                    "pa_picker_nav_search",
+                    "id",
+                    ASSISTANT_PACKAGE,
+                )
+                if (id != 0) root.findViewById<View>(id) else null
+            }
+            ?: return
+        val res = searchView.resources
+        if (res.configuration.smallestScreenWidthDp < 600) return
+        val lp = searchView.layoutParams as? android.view.ViewGroup.MarginLayoutParams ?: return
+
+        fun dimenPx(name: String): Int {
+            val id = res.getIdentifier(name, "dimen", ASSISTANT_PACKAGE)
+            return if (id != 0) runCatching { res.getDimensionPixelSize(id) }.getOrDefault(0) else 0
+        }
+
+        val actionBarH = dimenPx("pa_picker_action_bar_height")
+        val actionBarPadTop = dimenPx("pa_picker_action_bar_padding_top")
+        val searchH = dimenPx("pa_layout_picker_nav_search_btn_height").takeIf { it > 0 }
+            ?: lp.height.takeIf { it > 0 }
+            ?: searchView.height
+        val fallbackMin = (
+            AppVaultLogic.DEFAULT_PICKER_NAV_SEARCH_FALLBACK_TOP_MARGIN_DP *
+                res.displayMetrics.density
+            ).roundToInt()
+
+        val targetTop = AppVaultLogic.computePickerNavSearchTopMarginPx(
+            currentTopMarginPx = lp.topMargin,
+            actionBarHeightPx = actionBarH,
+            actionBarPaddingTopPx = actionBarPadTop,
+            searchBarHeightPx = searchH,
+            fallbackMinTopMarginPx = fallbackMin,
+        ) ?: return
+        lp.topMargin = targetTop
+        searchView.layoutParams = lp
+        if (lastNavSearchTopMargin != targetTop) {
+            lastNavSearchTopMargin = targetTop
+            L.i(
+                "event=appvault_picker_nav_search_margin topMargin=$targetTop " +
+                    "actionBarH=$actionBarH padTop=$actionBarPadTop searchH=$searchH",
+            )
+        }
+    }
+
+    private fun hookPaidWidgets(cl: ClassLoader): Boolean {
+        var hooked = 0
+
+        // 1) ThreadLocal-scoped utils.s.C()：仅在付费配置检查与「已购」图标显隐期间返回 true。
+        runCatching {
+            val utilCls = cl.loadClass(DEVICE_UTIL_CLASS)
+            val hasDeviceType = utilCls.declaredFields.any {
+                Modifier.isStatic(it.modifiers) &&
+                    it.type.name == "com.miui.personalassistant.utils.DeviceType"
+            }
+            if (!hasDeviceType) error("$DEVICE_UTIL_CLASS missing DeviceType field")
+            val isPhone = utilCls.declaredMethods.firstOrNull {
+                it.name == "C" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 0 &&
+                    it.returnType == Boolean::class.javaPrimitiveType
+            } ?: error("$DEVICE_UTIL_CLASS.C()Z not found")
+            module.hook(isPhone)
+                .setId("appvault_paid_phone_check")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    if (paidWidgetPhoneOverride.get() == true) true else chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=utils.s#C")
+        }.onFailure { L.e("event=appvault_paid_phone_check_hook_failed", it) }
+
+        // 2) MamlConfigUtil.a()：允许在平板上计算并缓存 supportPay = true。
+        runCatching {
+            val mamlCfgCls = cl.loadClass(MAML_CONFIG_UTIL_CLASS)
+            val initMethod = mamlCfgCls.declaredMethods.firstOrNull {
+                it.name == "a" && it.parameterCount == 0
+            } ?: error("$MAML_CONFIG_UTIL_CLASS.a() not found")
+            val supportField = mamlCfgCls.declaredFields.firstOrNull {
+                Modifier.isStatic(it.modifiers) && it.type == java.lang.Boolean::class.java
+            }?.apply { isAccessible = true }
+                ?: error("$MAML_CONFIG_UTIL_CLASS Boolean field not found")
+
+            module.hook(initMethod)
+                .setId("appvault_paid_maml_config")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    HookPrefs.refreshAppVault(module)
+                    val active = HookPrefs.homePaidWidgetUnlock() && isPadDevice(cl)
+                    if (active) {
+                        runCatching {
+                            if (supportField.get(null) == java.lang.Boolean.FALSE) {
+                                supportField.set(null, null)
+                            }
+                        }
+                        paidWidgetPhoneOverride.set(true)
+                    }
+                    try {
+                        chain.proceed()
+                    } finally {
+                        if (active) paidWidgetPhoneOverride.remove()
+                    }
+                    if (active) {
+                        runCatching {
+                            if (supportField.get(null) != java.lang.Boolean.TRUE) {
+                                val appCls = cl.loadClass(PA_APPLICATION_CLASS)
+                                val appCtx = appCls.declaredFields.firstOrNull {
+                                    Modifier.isStatic(it.modifiers) &&
+                                        Context::class.java.isAssignableFrom(it.type)
+                                }?.apply { isAccessible = true }?.get(null) as? Context
+                                val pm = appCtx?.packageManager
+                                if (pm != null) {
+                                    val themeOk = runCatching {
+                                        pm.getApplicationInfo(
+                                            THEME_MANAGER_PACKAGE,
+                                            android.content.pm.PackageManager.GET_META_DATA,
+                                        ).metaData?.getBoolean(META_SUPPORT_PAID_WIDGET) == true
+                                    }.getOrDefault(false)
+                                    val homeOk = runCatching {
+                                        pm.getApplicationInfo(
+                                            MIUI_HOME_PACKAGE,
+                                            android.content.pm.PackageManager.GET_META_DATA,
+                                        ).metaData?.getBoolean(META_SUPPORT_PAID_WIDGET) == true
+                                    }.getOrDefault(false)
+                                    if (themeOk && homeOk) {
+                                        supportField.set(null, java.lang.Boolean.TRUE)
+                                    }
+                                }
+                            }
+                            L.i("event=appvault_paid_maml_enabled value=${supportField.get(null)}")
+                        }.onFailure { L.e("event=appvault_paid_maml_fallback_failed", it) }
+                    }
+                    null
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=MamlConfigUtil#a")
+        }.onFailure { L.e("event=appvault_paid_maml_config_hook_failed", it) }
+
+        // 3) PickerHomeFragment.setUpPaidRelateElementVisibility(boolean)：显示「已购」图标。
+        runCatching {
+            val homeFragCls = cl.loadClass(PICKER_HOME_FRAGMENT_CLASS)
+            val setUp = homeFragCls.declaredMethods.firstOrNull {
+                it.name == "setUpPaidRelateElementVisibility" &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+            }?.apply { isAccessible = true }
+                ?: error("$PICKER_HOME_FRAGMENT_CLASS.setUpPaidRelateElementVisibility not found")
+            module.hook(setUp)
+                .setId("appvault_paid_bought_icon")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    HookPrefs.refreshAppVault(module)
+                    val active = HookPrefs.homePaidWidgetUnlock() && isPadDevice(cl)
+                    if (active) paidWidgetPhoneOverride.set(true)
+                    try {
+                        chain.proceed()
+                    } finally {
+                        if (active) paidWidgetPhoneOverride.remove()
+                    }
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeFragment#setUpPaidRelateElementVisibility")
+        }.onFailure { L.e("event=appvault_paid_bought_icon_hook_failed", it) }
 
         return hooked > 0
     }

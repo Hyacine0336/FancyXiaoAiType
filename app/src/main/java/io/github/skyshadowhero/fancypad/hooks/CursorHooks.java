@@ -90,7 +90,12 @@ public final class CursorHooks {
     private volatile boolean systemHooksInstalled;
     private volatile Resources moduleResources;
     private volatile SharedPreferences prefs;
+    private volatile SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private volatile boolean prefsListenerBound;
+
+    public void resetInstalled() {
+        systemHooksInstalled = false;
+    }
 
     private volatile SparseArray<?> iconCacheMap;
     private volatile Object nativeService;
@@ -256,14 +261,17 @@ public final class CursorHooks {
             if (!prefsListenerBound) {
                 SharedPreferences p = module.getRemotePreferences(PrefKeys.GROUP);
                 prefs = p;
-                p.registerOnSharedPreferenceChangeListener((sp, key) -> {
+                SharedPreferences.OnSharedPreferenceChangeListener listener = (sp, key) -> {
                     // 只对真正影响渲染的键重载 native：导入计数、标签之类不该触发全量 sprite 重填
-                    if (key == null || key.startsWith("fill_") || key.startsWith("stroke_")
+                    if (key == null || PrefKeys.CURSOR_ENABLED.equals(key)
+                            || key.startsWith("fill_") || key.startsWith("stroke_")
                             || "preset".equals(key) || "scale".equals(key)
                             || "themes".equals(key) || "theme_labels".equals(key)) {
                         refreshCursor();
                     }
-                });
+                };
+                prefsListener = listener;
+                p.registerOnSharedPreferenceChangeListener(listener);
                 prefsListenerBound = true;
             }
         } catch (Throwable ignored) {

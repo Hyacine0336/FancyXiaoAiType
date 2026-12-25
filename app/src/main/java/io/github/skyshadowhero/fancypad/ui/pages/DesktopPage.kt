@@ -164,6 +164,17 @@ fun DesktopPage(
                     title = "适配手机版智能助理布局",
                     summary = "放宽负一屏底部弹层的手机宽度，修复平板上的错位（重启智能助理生效）",
                 )
+                SwitchPreference(
+                    checked = uiState.homePaidWidgetUnlock,
+                    onCheckedChange = { checked ->
+                        uiState.homePaidWidgetUnlock = checked
+                        uiState.save { editor ->
+                            editor.putBoolean(PrefKeys.HOME_PAID_WIDGET_UNLOCK, checked)
+                        }
+                    },
+                    title = "解锁手机付费/趣味小部件",
+                    summary = "仅在智能助理内解锁手机小部件商店与已购清单，不改全局属性，不影响控制中心、壁纸与桌面尺寸（免费与已购部件可直接添加，重启智能助理生效）",
+                )
                     VerticalReveal(visible = uiState.homeOptimizeEnabled) {
                         DpSlider(
                             title = "小部件缩放",

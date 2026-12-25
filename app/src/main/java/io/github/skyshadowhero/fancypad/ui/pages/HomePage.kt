@@ -649,8 +649,10 @@ internal fun ScopeIcon(scope: AppScope, enabled: Boolean = true) {
 
 /** 这个域里是否有任意一个总开关打开（用来区分「没启用」与「启用了但没生效」）。 */
 internal fun AppScope.enabledIn(s: AppUiState): Boolean = when (this) {
-    AppScope.Ime -> s.gapEnabled || s.cornerEnabled || s.marginEnabled || s.spaceEnabled ||
-        s.candidateEnabled || s.floatBarEnabled || s.stylusEnabled
+    AppScope.Ime -> (s.virtualKbEnabled && (
+        s.gapEnabled || s.cornerEnabled || s.marginEnabled || s.spaceEnabled ||
+            s.candidateEnabled || s.floatKbUnlock
+        )) || s.floatBarEnabled || s.candFontEnabled || s.stylusEnabled
 
     AppScope.Cursor -> s.cursorEnabled
     // 平板动画修复有整域总开关：总开关 + 至少一个子功能打开才算「已启用」，
@@ -658,8 +660,7 @@ internal fun AppScope.enabledIn(s: AppUiState): Boolean = when (this) {
     AppScope.Parallel -> s.parallelEnabled && (
         s.embeddingEnabled || s.embeddingRatioEnabled || s.hyperViewScaleEnabled
         )
-    AppScope.Caption -> s.captionEnabled || s.captionCloseAsMinus || s.captionForceClose ||
-        s.captionHideCurrentState || s.captionAlwaysNewWindow || s.captionHideDots
+    AppScope.Caption -> s.captionEnabled
 
     AppScope.AppMenu -> s.appMenuEnabled
 
@@ -684,12 +685,17 @@ private fun AppScope.matchesProcess(name: String): Boolean {
     return when (this) {
         AppScope.Ime -> host == "com.xiaomi.type"
         AppScope.Cursor -> host == "system" || host == "system_server" || host == "android"
-        AppScope.Parallel, AppScope.Caption -> host == "com.android.systemui"
+        AppScope.Parallel -> host == "com.android.systemui" ||
+            host == "system" || host == "system_server" || host == "android"
+        AppScope.Caption -> host == "com.android.systemui"
         AppScope.FileManager -> host == "com.android.fileexplorer"
         AppScope.Desktop -> host == "com.miui.home" || host == "com.miui.personalassistant"
         AppScope.Screenshot -> host == "com.miui.screenshot"
-        // 右键菜单：注入的是用户自己加的目标应用，这里按「非系统、非输入法」粗判
+        // 右键菜单：注入的是用户自己加的目标应用，这里排除模块的专用目标进程
         AppScope.AppMenu -> host != "com.xiaomi.type" && host != "system" &&
-            host != "system_server" && host != "android" && host != "com.android.systemui"
+            host != "system_server" && host != "android" && host != "com.android.systemui" &&
+            host != "com.android.fileexplorer" && host != "com.miui.home" &&
+            host != "com.miui.personalassistant" && host != "com.miui.screenshot" &&
+            host != "io.github.skyshadowhero.fancypad"
     }
 }
