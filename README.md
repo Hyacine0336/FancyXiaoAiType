@@ -4,7 +4,7 @@
 
 > Forked from [SkyShadowHero/FancyXiaoAiType](https://github.com/SkyShadowHero/FancyXiaoAiType) (branch: `fancypad`).  
 > 更新日志 / Release Notes: [CHANGELOG.md](./CHANGELOG.md)  
-> 版本命名 / Versioning: `<上游版本号>-<崩铁角色英文名>`（e.g. `1.3.1-Firefly`），APK `versionCode` 单调递增以便覆盖更新。
+> 版本命名 / Versioning: `<上游版本号>-<崩铁角色英文名>`（e.g. `1.3.2-Firefly`），APK 文件名为 `FancyPad-<versionName>.apk`，`versionCode` 内部单调递增以便直接覆盖更新。
 
 ---
 
@@ -18,9 +18,12 @@
 
 1. **手机版智能助理平板适配完善**：
    - 修复平板 `sw854dp` 落入 `sw845dp` 非平板资源桶造成的添加小部件界面错位（规范化至 `sw761dp` 并夹紧 `DensityScaleUtil`）；
-   - 修复添加小部件界面左侧搜索栏偏高问题，垂直居中对齐右侧标题栏；
+   - 对齐左侧导航栏、搜索界面（搜索中心 / 搜索结果）与右侧标题栏，并展宽平板筛选栏防止选项截断；
+   - 修正双列卡片边距、顶部四按钮单行齐平、功能分类嵌套/横幅卡片重叠与小部件预览比例；
    - 适配个人助理 `25.41.97.00` 等版本的混淆变更，隔离选择器与桌面/负一屏的 span 逻辑；
-   - 修复总开关门控与配置热重载问题。
+   - 修复总开关门控与配置热重载问题（相关修复已合入上游 PR #2）。
+2. **同步上游 `1.3.2`**：
+   - 合并上游 `fix(stylus)` 更新，按窗口类型兜底隐藏输入法额外工具栏窗口并简化随手写开关。
 2. **解锁手机付费 / 趣味小部件（默认关闭，实验性）**：
    - 仅在智能助理进程内按 `ThreadLocal` 作用域解锁，不改全局系统属性，不影响平板控制中心、壁纸与桌面小部件尺寸；
    - 免费及已购手机 MAML 小部件可直接添加到平板桌面（新购买取决于平板主题商店是否含 `BuyWidget` 页面）。
@@ -97,9 +100,12 @@ Compared to upstream, this fork (`Hyacine0336/FancyXiaoAiType`) adds and fixes:
 
 1. **Mobile Personal Assistant Tablet Adaptation**:
    - Normalized tablet `sw854dp` hole buckets (falling into `sw845dp`) to `sw761dp` and clamped `DensityScaleUtil` to eliminate widget picker misalignment;
-   - Aligned the Add Widget picker's left search bar vertically with the right-pane action bar;
+   - Aligned the left navigation pane, Search Center / Search Result views, and right-pane action bar, and widened the tablet filter bar to prevent pill truncation;
+   - Fixed double-column margins, top 4-button single-row alignment, category/nested/banner card overlap, and widget preview aspect ratios;
    - Added version-resilient resolution for Personal Assistant `25.41.97.00` obfuscated targets and isolated picker spans from negative screen / desktop spans;
-   - Fixed master-switch gating and remote preference reload timing.
+   - Fixed master-switch gating and remote preference reload timing (merged upstream in PR #2).
+2. **Synced with Upstream `1.3.2`**:
+   - Merged upstream `fix(stylus)` improvements to hide extra IME toolbar windows by window type and simplify stylus toggles.
 2. **Unlock Phone Paid / Fun MAML Widgets (Experimental, Off by Default)**:
    - Scoped strictly inside `com.miui.personalassistant` via `ThreadLocal` guards — no global system property spoofing, preserving native tablet Control Center, wallpaper, and desktop sizing;
    - Free and already-purchased phone MAML widgets can be added directly to the tablet desktop (new purchases depend on whether the tablet ThemeManager includes `BuyWidget`).

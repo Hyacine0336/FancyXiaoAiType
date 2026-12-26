@@ -89,7 +89,7 @@ jobs:
       - name: Prepare release artifact
         run: |
           mkdir -p release-out
-          cp app/build/outputs/apk/release/app-release.apk "release-out/FancyPad-${TAG_NAME}-${VERSION_CODE}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "release-out/FancyPad-${TAG_NAME}.apk"
           ls -lh release-out/
 
       - name: Upload APK artifact
