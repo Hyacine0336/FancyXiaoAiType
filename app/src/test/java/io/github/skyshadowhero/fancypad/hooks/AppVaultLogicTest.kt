@@ -85,11 +85,42 @@ class AppVaultLogicTest {
     }
 
     @Test
+    fun computeDesktopSpan_halves4x1And2x1AndKeepsHostSpan() {
+        // 4x1 / 2x1 在平板上没有被宿主减半，桌面端需要各缩一半。
+        assertEquals(2 to 1, AppVaultLogic.computeDesktopSpan(4, 1, 4, 1))
+        assertEquals(1 to 1, AppVaultLogic.computeDesktopSpan(2, 1, 2, 1))
+        // 宿主已经减半的规格保持 host span。
+        assertEquals(1 to 1, AppVaultLogic.computeDesktopSpan(2, 2, 1, 1))
+        assertEquals(2 to 1, AppVaultLogic.computeDesktopSpan(4, 2, 2, 1))
+        assertEquals(1 to 2, AppVaultLogic.computeDesktopSpan(1, 2, 1, 2))
+        assertEquals(2 to 2, AppVaultLogic.computeDesktopSpan(4, 4, 2, 2))
+        assertEquals(4 to 2, AppVaultLogic.computeDesktopSpan(8, 4, 4, 2))
+        // 缺失 host span 时回退到 config span。
+        assertEquals(1 to 1, AppVaultLogic.computeDesktopSpan(1, 1, 0, 0))
+        assertNull(AppVaultLogic.computeDesktopSpan(0, 0, 0, 0))
+    }
+
+    @Test
+    fun shouldSyncDesktopConfigSpan_onlyWhenAspectRatioUnchanged() {
+        // 快捷功能 / 手机 2x2 缩成桌面 1x1：比例不变，可同步 configSpan。
+        assertTrue(AppVaultLogic.shouldSyncDesktopConfigSpan(2, 2, 1, 1))
+        assertTrue(AppVaultLogic.shouldSyncDesktopConfigSpan(4, 2, 2, 1))
+        assertTrue(AppVaultLogic.shouldSyncDesktopConfigSpan(8, 4, 4, 2))
+        // 4x1→2x1、2x1→1x1 比例改变，configSpan 必须保留原值。
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(4, 1, 2, 1))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(2, 1, 1, 1))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(2, 3, 1, 2))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(4, 3, 2, 2))
+        assertFalse(AppVaultLogic.shouldSyncDesktopConfigSpan(0, 2, 1, 1))
+    }
+
+    @Test
     fun classifySheetKind_classifiesActivities() {
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(null))
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind(""))
         assertEquals(SheetKind.OVERLAY_OR_UNKNOWN, AppVaultLogic.classifySheetKind("   "))
         assertEquals(SheetKind.PICKER, AppVaultLogic.classifySheetKind("com.miui.personalassistant.PickerHomeActivity"))
+        assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.PickerReplaceWidgetActivity"))
         assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.EditAppWidgetActivity"))
         assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.SettingActivity"))
         assertEquals(SheetKind.EDIT_OR_SETTINGS, AppVaultLogic.classifySheetKind("com.miui.personalassistant.ConfigActivity"))
@@ -272,35 +303,16 @@ class AppVaultLogicTest {
     }
 
     @Test
-    fun shouldRewriteTerminalToPhone_truthTable() {
-        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, pickerActive = true, shortcutEnabled = false, isShortcutRequest = false))
-        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, pickerActive = false, shortcutEnabled = false, isShortcutRequest = false))
-        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = true, pickerActive = true, shortcutEnabled = true, isShortcutRequest = false))
-        assertTrue(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, pickerActive = false, shortcutEnabled = true, isShortcutRequest = true))
-        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, pickerActive = true, shortcutEnabled = true, isShortcutRequest = false))
-        assertFalse(AppVaultLogic.shouldRewriteTerminalToPhone(paidUnlockEnabled = false, pickerActive = false, shortcutEnabled = false, isShortcutRequest = true))
-    }
-
-    @Test
-    fun shouldUseDefaultDisplayTransformerDirectly_handlesPaidAndShortcut() {
-        assertFalse(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = true, quickOnly = false, shortcutEnabled = false, inputCardCount = 0))
-        assertTrue(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = true, quickOnly = false, shortcutEnabled = false, inputCardCount = 10))
-        assertTrue(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = false, quickOnly = true, shortcutEnabled = true, inputCardCount = 6))
-        assertFalse(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = false, quickOnly = false, shortcutEnabled = true, inputCardCount = 10))
-        assertFalse(AppVaultLogic.shouldUseDefaultDisplayTransformerDirectly(paidUnlockEnabled = false, quickOnly = true, shortcutEnabled = false, inputCardCount = 6))
-    }
-
-    @Test
     fun shouldSpanFullRowInPadGrid_checksServiceDirectAndPhoneFullRowTypes() {
-        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = true, paidUnlockEnabled = false, itemViewType = null))
-        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1002))
-        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 36))
-        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 38))
-        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 35, layoutFitEnabled = true))
-        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 34, layoutFitEnabled = true))
-        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 1002))
-        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = true, itemViewType = 1))
-        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, paidUnlockEnabled = false, itemViewType = 102, layoutFitEnabled = true))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = true, layoutFitEnabled = false, itemViewType = null))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 1002))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 36))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 38))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 35))
+        assertTrue(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 34))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = false, itemViewType = 1002))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 1))
+        assertFalse(AppVaultLogic.shouldSpanFullRowInPadGrid(isServiceDirectFragment = false, layoutFitEnabled = true, itemViewType = 102))
     }
 
     @Test
@@ -521,5 +533,45 @@ class AppVaultLogicTest {
         assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(664, 60, 1786, 2.699f, true, true))
         assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(0, 60, 1786, 2.699f, true, false))
         assertNull(AppVaultLogic.computePadFilterLayoutWidthPx(664, 60, 1786, 0f, true, false))
+    }
+
+    @Test
+    fun shouldUsePhoneCardTransformer_onlyOnPadWithPhoneWidgetsAndCards() {
+        assertTrue(AppVaultLogic.shouldUsePhoneCardTransformer(true, true, 10))
+        assertFalse(AppVaultLogic.shouldUsePhoneCardTransformer(true, false, 10))
+        assertFalse(AppVaultLogic.shouldUsePhoneCardTransformer(false, true, 10))
+        assertFalse(AppVaultLogic.shouldUsePhoneCardTransformer(true, true, 0))
+    }
+
+    @Test
+    fun computePhoneRecommendCardWidthPx_capsAtPhoneCardWidth() {
+        // 662dp 内容区，440dpi(2.75)：卡片宽度取手机原宽 344dp，不铺满整栏
+        assertEquals(
+            946,
+            AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 1820),
+        )
+        // 内容区可用宽度小于 344dp 时跟随内容区收缩（1000 - 2*12dp = 934px）
+        assertEquals(934, AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 1000))
+        // 极窄内容区仍保底 200dp
+        assertEquals(550, AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 300))
+        assertEquals(0, AppVaultLogic.computePhoneRecommendCardWidthPx(0f, 1820))
+        assertEquals(0, AppVaultLogic.computePhoneRecommendCardWidthPx(2.75f, 0))
+    }
+
+    @Test
+    fun computePhoneDiamondGridSpec_scalesPhoneProportionsAndClampsText() {
+        val spec = AppVaultLogic.computePhoneDiamondGridSpec(2.75f, 1754)!!
+        assertEquals(1754, spec.containerWidthPx)
+        assertEquals(122, spec.spacingPx)
+        assertEquals(306, spec.cellHeightPx)
+        assertEquals(204, spec.iconSizePx)
+        assertEquals(51, spec.iconMarginStartPx)
+        assertEquals(20.25f, spec.textSizeSp, 0.001f)
+        // 不超过手机尺寸时按 1 倍兜底
+        val small = AppVaultLogic.computePhoneDiamondGridSpec(2.75f, 500)!!
+        assertEquals(15f, small.textSizeSp, 0.001f)
+        assertEquals(66, small.spacingPx)
+        assertNull(AppVaultLogic.computePhoneDiamondGridSpec(0f, 1754))
+        assertNull(AppVaultLogic.computePhoneDiamondGridSpec(2.75f, 0))
     }
 }

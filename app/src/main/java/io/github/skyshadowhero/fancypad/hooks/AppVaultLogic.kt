@@ -164,6 +164,46 @@ internal object AppVaultLogic {
         }
 
     /**
+     * 桌面端最终占格与视觉尺寸。
+     *
+     * 宿主给平板桌面的 span 已把 2x2→1x1、4x2→2x1 等减半，但 4x1 / 2x1 两个
+     * 手机规格没有减半；这里补上，并让 configSpan 与最终 span 保持一致，避免
+     * 「占 1 格但卡片仍按 2x2 绘制」（快捷功能卡片就是这种错位）。
+     */
+    fun computeDesktopSpan(
+        configSpanX: Int,
+        configSpanY: Int,
+        hostSpanX: Int,
+        hostSpanY: Int,
+    ): Pair<Int, Int>? {
+        val baseX = if (hostSpanX > 0) hostSpanX else configSpanX
+        val baseY = if (hostSpanY > 0) hostSpanY else configSpanY
+        if (baseX <= 0 || baseY <= 0) return null
+        return when {
+            configSpanX == 4 && configSpanY == 1 -> 2 to 1
+            configSpanX == 2 && configSpanY == 1 -> 1 to 1
+            else -> baseX to baseY
+        }
+    }
+
+    /**
+     * 桌面端只有宽高比不变的规格才允许同步 configSpan（例如快捷功能 2x2→1x1、
+     * 手机 2x2→桌面 1x1）。4x1→2x1、2x1→1x1 会改变比例，不能改 configSpan，
+     * 否则宿主会按新比例切换成另一种小部件布局。
+     */
+    fun shouldSyncDesktopConfigSpan(
+        configSpanX: Int,
+        configSpanY: Int,
+        desktopSpanX: Int,
+        desktopSpanY: Int,
+    ): Boolean {
+        if (configSpanX <= 0 || configSpanY <= 0 || desktopSpanX <= 0 || desktopSpanY <= 0) {
+            return false
+        }
+        return configSpanX.toLong() * desktopSpanY == configSpanY.toLong() * desktopSpanX
+    }
+
+    /**
      * Classify a host context's owning Activity (if any) for BottomSheet fitting.
      *
      * A `null`/blank activity name maps to [SheetKind.OVERLAY_OR_UNKNOWN] because
@@ -172,6 +212,9 @@ internal object AppVaultLogic {
     fun classifySheetKind(activityClassName: String?): SheetKind {
         if (activityClassName.isNullOrBlank()) return SheetKind.OVERLAY_OR_UNKNOWN
         return when {
+            // 「更换小部件」弹层虽是 Picker 前缀，但属于编辑类弹层，需按设置页高度适配。
+            activityClassName.contains("PickerReplaceWidget", ignoreCase = true) ->
+                SheetKind.EDIT_OR_SETTINGS
             activityClassName.contains("Picker", ignoreCase = true) -> SheetKind.PICKER
             activityClassName.contains("Edit", ignoreCase = true) ||
                 activityClassName.contains("Setting", ignoreCase = true) ||
@@ -182,6 +225,17 @@ internal object AppVaultLogic {
     }
 
     fun shouldWidenSheet(kind: SheetKind): Boolean = kind != SheetKind.OTHER
+
+    /**
+     * 「更换小部件」与「编辑小部件」页：宽屏上宿主默认放成锚定 widget 的 Popup 弹窗
+     * （宽度写死 392dp、位置跟随 anchor 浮动），统一改为负一屏同款底部 sheet。
+     */
+    fun isReplaceWidgetSheet(activityClassName: String?): Boolean {
+        val name = activityClassName ?: return false
+        return name.contains("PickerReplaceWidget", ignoreCase = true) ||
+            name.contains("EditAppWidget", ignoreCase = true) ||
+            name.contains("EditMaml", ignoreCase = true)
+    }
 
     /** Never apply `pa_setting_fragment_height` to the widget picker sheet. */
     fun shouldFitSettingsSheetHeight(kind: SheetKind, pickerActive: Boolean): Boolean =
@@ -226,6 +280,17 @@ internal object AppVaultLogic {
     }
 
     fun resolveShortcutRowSpan(gridSpanCount: Int): Int = gridSpanCount.coerceAtLeast(1)
+
+    /**
+     * 开启「解锁手机版小部件」的平板端 picker 卡片列表改用手机端
+     * DefaultDisplayTransformer：平板宿主的 GridDisplayTransformer 要求网格填满，
+     * 推荐页等列表会被整批丢弃为空白；手机转换器则逐卡转换为单列卡片流。
+     */
+    fun shouldUsePhoneCardTransformer(
+        isPad: Boolean,
+        phoneWidgetsEnabled: Boolean,
+        rawCardCount: Int,
+    ): Boolean = isPad && phoneWidgetsEnabled && rawCardCount > 0
 
     /**
      * Map non-tablet "hole" smallestScreenWidthDp buckets (such as `sw845dp`, which
@@ -287,27 +352,12 @@ internal object AppVaultLogic {
         return target.takeIf { it > currentTopMarginPx }
     }
 
-    fun shouldRewriteTerminalToPhone(
-        paidUnlockEnabled: Boolean,
-        pickerActive: Boolean,
-        shortcutEnabled: Boolean,
-        isShortcutRequest: Boolean,
-    ): Boolean = (paidUnlockEnabled && pickerActive) || (shortcutEnabled && isShortcutRequest)
-
-    fun shouldUseDefaultDisplayTransformerDirectly(
-        paidUnlockEnabled: Boolean,
-        quickOnly: Boolean,
-        shortcutEnabled: Boolean,
-        inputCardCount: Int,
-    ): Boolean = inputCardCount > 0 && (paidUnlockEnabled || (shortcutEnabled && quickOnly))
-
     fun shouldSpanFullRowInPadGrid(
         isServiceDirectFragment: Boolean,
-        paidUnlockEnabled: Boolean,
+        layoutFitEnabled: Boolean,
         itemViewType: Int?,
-        layoutFitEnabled: Boolean = false,
     ): Boolean = isServiceDirectFragment || (
-        (paidUnlockEnabled || layoutFitEnabled) &&
+        layoutFitEnabled &&
             itemViewType != null &&
             itemViewType in FULL_ROW_PAD_VIEW_TYPES
         )
@@ -393,6 +443,46 @@ internal object AppVaultLogic {
             }
             else -> null
         }
+    }
+
+    /**
+     * 手机版推荐页在平板上的卡片宽度：上限取手机原版卡片宽度
+     * [phoneCardWidthDp]（344dp），内容区更窄时按内容区（两侧预留
+     * [horizontalMarginDp]）收缩并保底 200dp。铺满平板右栏会让卡片和
+     * 图标被等比放大得过大，保持手机原宽才能得到手机端同款观感。
+     */
+    fun computePhoneRecommendCardWidthPx(
+        density: Float,
+        contentPaneWidthPx: Int,
+        horizontalMarginDp: Float = 12f,
+        phoneCardWidthDp: Float = 344f,
+    ): Int {
+        if (density <= 0f || contentPaneWidthPx <= 0) return 0
+        val margin = (horizontalMarginDp * density).roundToInt()
+        val available = (contentPaneWidthPx - margin * 2)
+            .coerceAtLeast((200f * density).roundToInt())
+        val phoneCard = (phoneCardWidthDp * density).roundToInt().coerceAtLeast(1)
+        return minOf(phoneCard, available)
+    }
+
+    /**
+     * 手机版推荐页钻石格在平板上的尺寸：以手机 344dp 卡片宽度为基准等比放大，
+     * 字号放大系数单独限制，避免文字过大。
+     */
+    fun computePhoneDiamondGridSpec(
+        density: Float,
+        cardWidthPx: Int,
+    ): PadDiamondGridSpec? {
+        if (density <= 0f || cardWidthPx <= 0) return null
+        val unit = (cardWidthPx / (344f * density)).coerceIn(1f, 2.6f)
+        return PadDiamondGridSpec(
+            containerWidthPx = cardWidthPx,
+            spacingPx = (24f * density * unit).roundToInt().coerceAtLeast(1),
+            cellHeightPx = (60f * density * unit).roundToInt().coerceAtLeast(1),
+            iconSizePx = (40f * density * unit).roundToInt().coerceAtLeast(1),
+            iconMarginStartPx = (10f * density * unit).roundToInt(),
+            textSizeSp = (15f * minOf(unit, 1.35f)).coerceAtLeast(15f),
+        )
     }
 
     fun computePadDiamondGridSpec(
