@@ -154,6 +154,9 @@ class AppVaultHooks(private val module: XposedInterface) {
     /** 标记当前线程正在构造手机版小部件请求，供网络拦截器替换 terminal。 */
     private val phoneWidgetRequest = ThreadLocal<Boolean>()
 
+    /** 仅在 setUpPaidRelateElementVisibility 作用域内临时让 utils.s.C() 返回 true，显示首页「已购」图标。 */
+    private val paidBoughtIconPhoneOverride = ThreadLocal<Boolean>()
+
     @Volatile
     private var cachedPadCheck: Method? = null
 
@@ -490,6 +493,14 @@ class AppVaultHooks(private val module: XposedInterface) {
             markInstalled("PaidWidgetBuyFallback")
         } else {
             markFailed("PaidWidgetBuyFallback")
+        }
+
+        // 18) 开启「解锁手机版小部件」时，在 PickerHomeFragment.setUpPaidRelateElementVisibility
+        //     作用域内临时放行 utils.s.C() 与 MamlConfigUtil，使首页右上角显示「已购」图标入口。
+        if (hookPaidBoughtIcon(cl)) {
+            markInstalled("PaidBoughtIcon")
+        } else {
+            markFailed("PaidBoughtIcon")
         }
 
         if (ok > 0) installed = true
@@ -3224,6 +3235,65 @@ class AppVaultHooks(private val module: XposedInterface) {
             L.e("event=appvault_picker_no_bottom_applist_hook_failed", it)
             false
         }
+    }
+
+    private fun hookPaidBoughtIcon(cl: ClassLoader): Boolean {
+        var hooked = 0
+
+        // 1) ThreadLocal-scoped utils.s.C()：仅在首页「已购」图标显隐判定期间返回 true。
+        runCatching {
+            val utilCls = cl.loadClass(DEVICE_UTIL_CLASS)
+            val hasDeviceType = utilCls.declaredFields.any {
+                Modifier.isStatic(it.modifiers) &&
+                    it.type.name == "com.miui.personalassistant.utils.DeviceType"
+            }
+            if (!hasDeviceType) error("$DEVICE_UTIL_CLASS missing DeviceType field")
+            val isPhone = utilCls.declaredMethods.firstOrNull {
+                it.name == "C" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 0 &&
+                    it.returnType == Boolean::class.javaPrimitiveType
+            } ?: error("$DEVICE_UTIL_CLASS.C()Z not found")
+            module.hook(isPhone)
+                .setId("appvault_paid_bought_phone_check")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    if (paidBoughtIconPhoneOverride.get() == true) true else chain.proceed()
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=utils.s#C(paidBoughtIcon)")
+        }.onFailure { L.e("event=appvault_paid_bought_phone_check_hook_failed", it) }
+
+        // 2) PickerHomeFragment.setUpPaidRelateElementVisibility(boolean)：显示首页右上角「已购」入口。
+        runCatching {
+            val homeFragCls = cl.loadClass(PICKER_HOME_FRAGMENT_CLASS)
+            val setUp = homeFragCls.declaredMethods.firstOrNull {
+                it.name == "setUpPaidRelateElementVisibility" &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == Boolean::class.javaPrimitiveType
+            }?.apply { isAccessible = true }
+                ?: error("$PICKER_HOME_FRAGMENT_CLASS.setUpPaidRelateElementVisibility not found")
+            module.hook(setUp)
+                .setId("appvault_paid_bought_icon")
+                .setExceptionMode(XposedInterface.ExceptionMode.DEFAULT)
+                .intercept { chain ->
+                    HookPrefs.refreshAppVault(module)
+                    val active = HookPrefs.homePhoneWidgetsEnabled() && isPadDevice(cl)
+                    if (active) {
+                        forceSupportPaidWidget(cl)
+                        paidBoughtIconPhoneOverride.set(true)
+                    }
+                    try {
+                        chain.proceed()
+                    } finally {
+                        if (active) paidBoughtIconPhoneOverride.remove()
+                    }
+                }
+            hooked++
+            L.i("event=appvault_hook_installed target=PickerHomeFragment#setUpPaidRelateElementVisibility")
+        }.onFailure { L.e("event=appvault_paid_bought_icon_hook_failed", it) }
+
+        return hooked == 2
     }
 
     private fun extractCardOriginStyle(card: Any): Int {

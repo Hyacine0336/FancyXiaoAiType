@@ -4,7 +4,52 @@ All notable changes to **FancyPad (`Hyacine0336/FancyXiaoAiType`)** are document
 本文件记录 **FancyPad（`Hyacine0336/FancyXiaoAiType`）** 分支的所有重要变更。
 
 - Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.2-Firefly`。APK 文件名不再附加 `versionCode` 后缀（`FancyPad-1.3.2-Firefly.apk`），内部 `versionCode` 保持单调递增（当前为 `10039`），以便直接覆盖更新。
+- Versioning / 版本命名规则：`<上游版本号>-<崩铁角色英文名>`（`<upstream-version>-<Honkai: Star Rail character English name>`），例如 `1.3.3-Firefly`。APK 文件名不再附加 `versionCode` 后缀（`FancyPad-1.3.3-Firefly.apk`），内部 `versionCode` 保持单调递增（当前为 `10040`），以便直接覆盖更新。
+
+---
+
+## [1.3.3-Firefly] - 2027-01-01
+
+> Based on upstream `1.3.3` (`e2bea77`) · Asset: **`FancyPad-1.3.3-Firefly.apk`** · `versionCode = 10040`  
+> 基于上游 `1.3.3`（`e2bea77`） · 产物：**`FancyPad-1.3.3-Firefly.apk`** · `versionCode = 10040`
+
+### 中文
+
+#### 同步上游 `1.3.3` (Upstream Sync)
+- **「解锁手机版小部件」官方实现**：新增独立「小部件」卡片与 `HOME_PHONE_WIDGETS_ENABLED` 开关；开启时平板推荐页采用手机单列布局（最大 `344dp`）、钻石格补齐「趣味装扮」，并通过 `phoneModel` / `phoneDevice` 伪装拉取完整手机端卡片流。
+- **修复付费小部件详情页「正在努力适配中」（`32007`）**：开启手机版小部件时放开 `MamlConfigUtil` 静态 Boolean 字段，确保 `supportPay` 正确上报。
+- **更换 / 编辑小部件弹层重构**：宽屏下强制 `AnchorBottomSheetBehavior` 回归底部 sheet，收紧内容高度与 `350dp` 预览容器并补偿 MIUI autodensity。
+- **购买跳转闪退兜底**：未购买小组件跳转主题商店触发 `ActivityNotFoundException` 时改为弹窗提示；设置页开启开关时弹出 `GlassDialog` 说明。
+- **桌面 Native 与 Dock 增强**（`home_unlock.cpp`，切换为 `c++_static`）：拆分手机版小部件与快捷功能适配、支持 `4x1`/`2x1` 占格比例与圆角、`inotify` 自动补丁；一级新增「系统桌面」入口，支持 Dock 最近任务数量（`0..10`）与工作台模式全宽直角 Windows 风格底栏。
+- **其他修复**：右键菜单改用屏幕坐标定位（兼容分屏/平行窗口与 `showAtLocation(parent=null)`）；文件选择器 `PickMainNavigatorActivity` 跳过 hover/按下遮罩与热重载修复。
+
+#### 本分支增补与保留 (Added & Preserved)
+- **补回首页「已购」图标入口**：在 `PickerHomeFragment.setUpPaidRelateElementVisibility` 作用域内通过 `ThreadLocal` 临时放行 `utils.s.C()` 与 `MamlConfigUtil`，挂接至上游「解锁手机版小部件」开关下，零全局副作用。
+- **清理旧实验性重复开关**：移除旧 `HOME_PAID_WIDGET_UNLOCK`，统一接入上游 `HOME_PHONE_WIDGETS_ENABLED`。
+- **完整保留本分支跨模块保守性修复**：平行视界 `Math.clamp` 参数修正、系统光标监听防 GC 与预设配色隔离、右键菜单复用弹窗与位图释放、文件管理器 Shift 多选与遮罩分离、`XposedEntry` 系统进程守卫与热重载、`StylusSystemHooks` 同步恢复、`HyperViewScaleHooks` `ClassLoader`、`CaptionHooks` 图标着色前 `mutate()`、设置项 `0dp` 保护等。
+
+#### 升级与验证说明 (Upgrade & Verification)
+- 可直接从 `1.3.2-Firefly` 覆盖升级（`versionCode = 10040`）。
+- 本地 Gradle 验证通过（`testDebugUnitTest compileDebugKotlin compileDebugJavaWithJavac`）：**99/99 单元测试全部通过**，零编译错误。
+
+### English
+
+#### Upstream Sync (`1.3.3`)
+- **Official Phone Widgets Unlock**: Independent "Widgets" card and `HOME_PHONE_WIDGETS_ENABLED` toggle; uses a phone single-column recommend layout (capped at `344dp`), adds the "Fun" diamond entry, and emulates `phoneModel`/`phoneDevice` for phone widget feeds.
+- **Fixed Paid Widget Detail Error `32007`**: Forces `MamlConfigUtil` static Boolean (`supportPay`) when phone widgets are enabled.
+- **Unified Bottom Sheet for Replace / Edit**: Forces `AnchorBottomSheetBehavior` back to bottom-sheet mode on wide screens with tight content height, collapsed `350dp` preview container, and autodensity compensation.
+- **Purchase Crash Fallback**: Catches `ActivityNotFoundException` when launching `miui.thememanager.BuyWidget` on tablets and shows an `AlertDialog`; adds a `GlassDialog` notice in settings.
+- **Desktop Native & Dock Enhancements** (`home_unlock.cpp`, switched to `c++_static`): Splits phone widget and shortcut adaptations, applies `4x1`/`2x1` desktop ratios and rounded corners with `inotify` auto-patching; adds a top-level "System Desktop" entry for Dock recent apps count (`0..10`) and full-width square Windows-style workstation taskbar.
+- **Other Fixes**: Screen-coordinate positioning for `AppMenuHooks`/`GlassMenuOverlay` (split-screen/parallel window & `parent=null` safe); skips hover/press masks in `PickMainNavigatorActivity` and adds hot-reload reset in `FileManagerHooks`.
+
+#### Added & Preserved
+- **Restored Home "Purchased" Icon Entry**: Temporarily overrides `utils.s.C()` via a `ThreadLocal` inside `PickerHomeFragment.setUpPaidRelateElementVisibility` (and calls `forceSupportPaidWidget`), gated by upstream's `homePhoneWidgetsEnabled()` with zero global side effects.
+- **Removed Obsolete Duplicate Toggle**: Dropped old experimental `HOME_PAID_WIDGET_UNLOCK` in favor of upstream `HOME_PHONE_WIDGETS_ENABLED`.
+- **Preserved Fork Conservative Fixes**: All cross-module bug fixes remain intact (`EmbeddingRatioHooks`, `CursorHooks`/`CursorPage`/`CursorState`, `AppMenuHooks`/`GlassMenuOverlay`, `FileManagerHooks`, `XposedEntry`, `StylusSystemHooks`, `HyperViewScaleHooks`, `CaptionHooks`, `App.kt` `0dp` preservation, bilingual docs, and persistent CI releases).
+
+#### Upgrade & Verification
+- Installs cleanly in-place over `1.3.2-Firefly` (`versionCode = 10040`).
+- Verified via Gradle (`testDebugUnitTest compileDebugKotlin compileDebugJavaWithJavac`): **99/99 unit tests passed**, zero compile errors.
 
 ---
 
